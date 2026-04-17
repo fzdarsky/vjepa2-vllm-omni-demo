@@ -1,0 +1,33 @@
+# Child repositories (managed independently)
+vllm/
+vllm-omni/
+vjepa2-demo/
+
+# Research symlink (points to external repo)
+research
+
+# Working notes (not committed)
+notes/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
