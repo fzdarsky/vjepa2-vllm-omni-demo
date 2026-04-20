@@ -5,6 +5,7 @@ Research project exploring V-JEPA 2 integration with vLLM-Omni's multi-stage pip
 ## Project Structure
 
 - `docs/` — Committed documentation (cross-repo-analysis.md)
+- `docs/diagrams/` — D2 architecture diagrams (see README.md for inventory)
 - `notes/` — Working notes (gitignored)
 - `vllm/`, `vllm-omni/`, `vjepa2-demo/` — Child repos (gitignored, cloned separately)
 - `research` — Symlink to external research repo (gitignored)
@@ -17,13 +18,20 @@ Research project exploring V-JEPA 2 integration with vLLM-Omni's multi-stage pip
 - Frozen weights for PoC (vLLM weight-update APIs in future)
 - Multi-stage with action stub (encoder → predictor, zeros initially)
 
+## Design Philosophy
+
+**Redesign for vLLM-Omni, not port vjepa2-demo.** Optimize for low-latency and architectural fit.
+
 ## Architecture
 
-Hybrid: Stage Graph (orchestration) + IOProcessor (execution)
+Hybrid: Stage Graph (orchestration) + Vision IOProcessor (preprocessing)
 
-- Stage 0: Encoder (FrameBuffer, patchify, ViT-L, Flash Attention)
+- Vision IOProcessor: Decode (NVDEC/VA-API/FFmpeg) → FrameBuffer → Patchify & Normalize
+- Stage 0: Encoder (ViT-L + Flash Attention)
 - Stage 1: Predictor (action input stub, latent prediction, pooling)
 - Connector: SharedMemoryConnector (<10ms handoff)
+
+**Critical:** Zero-copy GPU memory handoff — use CUDA Interop/DMA-BUF, no PCIe round-trips.
 
 ## Success Metric
 
@@ -31,6 +39,7 @@ L_comp < 120ms on g6.xlarge (baseline: 188ms from vjepa2-demo)
 
 ## Key References
 
-- `.claude/plans/` — Full scope document (PLAN.md)
+- `PLAN.md` — Full scope document with roadmap
+- `docs/diagrams/` — Architecture diagrams (D2 sources + SVG)
 - `docs/cross-repo-analysis.md` — Interface inventory
 - `vjepa2-demo/benchmark/results/` — Baseline measurements

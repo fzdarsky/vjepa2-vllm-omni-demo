@@ -1,9 +1,9 @@
 # JEPA Integration into vLLM-Omni: Goals & Scope
 
-> **Status:** Subgoal 1 Complete — Scope Agreed
+> **Status:** Subgoal 2 Complete — Architecture Visualized
 > **Created:** 2026-04-16
-> **Updated:** 2026-04-17
-> **Next:** Subgoal 2 - Visualization of Architecture
+> **Updated:** 2026-04-20
+> **Next:** Subgoal 3 - Implementation
 
 ---
 
@@ -16,6 +16,7 @@ Red Hat is betting on the vLLM ecosystem (OpenShift AI, RHEL AI, vLLM-Omni) as t
 ### The Integration Thesis
 
 Future AI systems will combine world models with language models:
+
 - **VL-JEPA**: Vision-language JEPA predicting continuous text embeddings
 - **Cosmos-Reason**: LLM (Qwen3-VL) providing physical reasoning over world model predictions  
 - **MLLM-WM fusion**: LLMs for semantics + world models for physics in unified architectures
@@ -81,45 +82,85 @@ By centering on vLLM-Omni, we ensure world models and LLMs share a single memory
 
 ## 4. Architecture
 
+### Design Philosophy
+
+**Do not port vjepa2-demo — redesign for vLLM-Omni.**
+
+The vjepa2-demo serves as a reference for understanding V-JEPA's computational requirements, but our implementation should optimize from first principles for:
+
+1. **Low-latency inference**: GPU-accelerated video decode, pipelined preprocessing, Flash Attention
+2. **Architectural fit**: Native Stage Graph integration, IOProcessor pattern, SharedMemoryConnector
+3. **Shared infrastructure**: Vision IOProcessor serves multiple vision encoders (V-JEPA, CLIP/SigLIP), not a V-JEPA-specific path
+
 ### Hybrid Design: Stage Graph + IOProcessor
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                      vLLM-Omni Stage Graph                              │
 │                     (System Orchestrator)                               │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                         │
-│   ┌───────────────────┐    SharedMemory     ┌───────────────────┐      │
-│   │     Stage 0       │    Connector        │     Stage 1       │      │
-│   │     Encoder       │ ──────────────────► │    Predictor      │      │
-│   └───────────────────┘    (<10ms)          └───────────────────┘      │
-│           │                                         │                   │
-│           │ IOProcessor                             │ IOProcessor       │
-│           ▼                                         ▼                   │
-│   ┌───────────────────┐                     ┌───────────────────┐      │
-│   │ • FrameBuffer     │                     │ • Action input    │      │
-│   │   (Stride=8)      │                     │   (zeros stub)    │      │
-│   │ • Patchify        │                     │ • Latent predict  │      │
-│   │ • ViT-L encode    │                     │ • Pool + classify │      │
-│   │ • Flash Attention │                     │                   │      │
-│   └───────────────────┘                     └───────────────────┘      │
+│  ┌─────────────────────┐                                                │
+│  │  Vision IOProcessor │ ─── tubelets ──►  Stage 0: V-JEPA Encoder      │
+│  │  (shared infra)     │ ─── frames ────►  Stage 0: CLIP/SigLIP         │
+│  └─────────────────────┘                                                │
+│           │                                                             │
+│   ┌───────────────────┐    SharedMemory     ┌──────────────────────┐    │
+│   │  Stage 0: Encoder │    Connector        │  Stage 1: Predictor  │    │
+│   │  (ViT-L + Flash)  │ ──────────────────► │  (+ Pooler + Head)   │    │
+│   └───────────────────┘    (<10ms)          └──────────────────────┘    │
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
+See `docs/diagrams/` for detailed architecture visualizations.
+
 ### Responsibility Split
 
 **Stage Graph provides:**
+
 - Request routing and scheduling
 - Inter-stage communication via connectors
 - Pipeline orchestration (async_chunk for within-request streaming)
 - Production serving (HTTP/gRPC endpoints, metrics, monitoring)
 
-**IOProcessor provides:**
-- Video frame preprocessing (FrameBuffer, patchification)
-- Tensor handling without tokenization
+**Vision IOProcessor provides:**
+
+- Hardware-accelerated video decode (pluggable backends)
+- Frame buffering with configurable stride/overlap
+- Patchification and normalization (GPU-accelerated)
 - Output post-processing (logits → predictions)
-- Model-specific I/O transformations
+
+### Vision IOProcessor: Pluggable Decode Backends
+
+```text
+Video Stream → Decode → FrameBuffer (N frames, stride=S) → Patchify & Normalize → tubelets
+                 │
+                 ├── NVDEC + CV-CUDA  (optimal GPU path, NVIDIA)
+                 ├── VA-API + OpenCL  (cross-platform GPU, AMD/Intel)
+                 └── FFmpeg + OpenCV  (CPU fallback)
+```
+
+The Vision IOProcessor is **shared infrastructure** — it can feed both V-JEPA encoders (tubelets) and traditional vision encoders like CLIP/SigLIP (frames), enabling incremental adoption without duplicating preprocessing logic.
+
+### Zero-Copy GPU Memory Handoff
+
+While L_comp is our optimization target, a frequently overlooked **hidden bottleneck** is VRAM-to-VRAM copies between the decoder and the model's expected tensor format.
+
+**Requirements:**
+
+- NVDEC outputs directly to GPU memory — do not round-trip through CPU
+- CV-CUDA processes frames in-place on GPU
+- Use **zero-copy handles** (CUDA Interop or DMA-BUF) to pass tubelets to Stage 0
+- FrameBuffer should hold GPU tensor references, not CPU arrays
+
+```text
+NVDEC → [GPU Memory] → CV-CUDA patchify → [GPU Tensor] → Stage 0 encoder
+              │                                  │
+              └──────── zero-copy (same VRAM) ───┘
+```
+
+This ensures the entire decode → preprocess → encode pipeline stays on-device without PCIe round-trips.
 
 ---
 
@@ -153,9 +194,9 @@ By centering on vLLM-Omni, we ensure world models and LLMs share a single memory
 ### Phase A: Inference PoC (Current)
 
 1. ✓ Goals & Scope Review
-2. Visualization of architecture
+2. ✓ Visualization of architecture (see `docs/diagrams/`)
 3. Multi-stage pipeline design (encoder → predictor with action stub)
-4. IOProcessor implementation for video frames
+4. Vision IOProcessor implementation (pluggable decode backends)
 5. Benchmarking vs vjepa2-demo (target: L_comp < 120ms)
 
 ### Phase B: Expand Inference
@@ -204,11 +245,21 @@ By centering on vLLM-Omni, we ensure world models and LLMs share a single memory
 
 ---
 
-## 10. Open Items for Visualization (Subgoal 2)
+## 10. Architecture Diagrams (Subgoal 2 ✓)
 
-Before implementation, we need detailed diagrams showing:
+Detailed D2 diagrams created in `docs/diagrams/`:
 
-1. **Data flow**: Frame → patches → latents → predictions (with tensor shapes)
-2. **Timing diagram**: Stride=8 overlap strategy with async_chunk
-3. **Component mapping**: vjepa2-demo components → vLLM-Omni equivalents
-4. **Interface boundaries**: What IOProcessor handles vs. what Stage Graph handles
+| Diagram | Purpose |
+| ------- | ------- |
+| `00-nomenclature` | Visual language spec and color palette |
+| `01-vllm-architecture` | vLLM + vLLM-Omni baseline (stage-based view) |
+| `02-vllm-jepa-architecture` | V-JEPA extensions with Vision IOProcessor |
+| `03-timing-diagram` | Stride=8 overlap strategy with async_chunk |
+| `04-component-mapping` | vjepa2-demo → vLLM-Omni migration reference |
+| `05-interface-boundaries` | Stage Graph vs IOProcessor responsibilities |
+
+Key findings from visualization:
+
+- **Vision IOProcessor** is shared infrastructure (serves V-JEPA and CLIP/SigLIP)
+- **Pluggable decode backends** enable GPU acceleration (NVDEC, VA-API) with CPU fallback
+- **Tubelets** terminology better reflects spatio-temporal patches (B, N, C, H, W)
