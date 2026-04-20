@@ -1,0 +1,375 @@
+# Shared styles for vLLM / vLLM-Omni Architecture Diagrams
+# Import in other files with: ...@_base.d2
+# Then apply classes with: element.class: classname
+
+# ============================================================================
+# COLOR PALETTE
+# ============================================================================
+# vLLM Core:      Blue    #2563eb (stroke) / #dbeafe (fill)
+# vLLM-Omni:      Green   #16a34a (stroke) / #dcfce7 (fill)
+# V-JEPA:         Orange  #ea580c (stroke) / #ffedd5 (fill)
+# Future:         Purple  #9333ea (stroke) / #f3e8ff (fill)
+# External Data:  Grey    #6b7280 (stroke) / #f3f4f6 (fill)
+# Internal Data:  Yellow  #d97706 (stroke) / #fef3c7 (fill)
+# Container:      Slate   #94a3b8 (stroke) / #f8fafc (fill)
+
+# ============================================================================
+# CLASSES
+# ============================================================================
+
+classes: {
+  # ---------------------------------------------------------------------------
+  # FUNCTIONAL BLOCKS - vLLM Core (blue)
+  # ---------------------------------------------------------------------------
+
+  vllm-encoder: {
+    shape: parallelogram
+    width: 200
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 2
+    }
+  }
+
+  vllm-block: {
+    shape: rectangle
+    width: 140
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 2
+      border-radius: 8
+    }
+  }
+
+  vllm-decoder: {
+    shape: parallelogram
+    width: 200
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 2
+    }
+  }
+
+  vllm-sampler: {
+    shape: hexagon
+    width: 140
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 2
+    }
+  }
+
+  vllm-container: {
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 2
+      border-radius: 8
+    }
+  }
+
+  vllm-layer: {
+    style: {
+      fill: "#eff6ff"
+      stroke: "#2563eb"
+      stroke-width: 1
+      border-radius: 8
+    }
+  }
+
+  vllm-small: {
+    shape: rectangle
+    width: 100
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 1
+      border-radius: 4
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # FUNCTIONAL BLOCKS - vLLM-Omni (green)
+  # ---------------------------------------------------------------------------
+
+  omni-encoder: {
+    shape: parallelogram
+    width: 200
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+    }
+  }
+
+  omni-block: {
+    shape: rectangle
+    width: 140
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+      border-radius: 8
+    }
+  }
+
+  omni-block-wide: {
+    shape: rectangle
+    width: 200
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+      border-radius: 8
+    }
+  }
+
+  omni-decoder: {
+    shape: parallelogram
+    width: 200
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+    }
+  }
+
+  omni-container: {
+    style: {
+      fill: "#f0fdf4"
+      stroke: "#16a34a"
+      stroke-width: 2
+      border-radius: 12
+    }
+  }
+
+  omni-section: {
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 1
+      border-radius: 8
+    }
+  }
+
+  omni-connector: {
+    shape: rectangle
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+      stroke-dash: 4
+      border-radius: 8
+    }
+  }
+
+  omni-connector-wide: {
+    shape: rectangle
+    width: 200
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+      stroke-dash: 4
+      border-radius: 8
+    }
+  }
+
+  omni-stage: {
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 3
+      border-radius: 12
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # FUNCTIONAL BLOCKS - V-JEPA (orange)
+  # ---------------------------------------------------------------------------
+
+  vjepa-block: {
+    shape: rectangle
+    width: 140
+    style: {
+      fill: "#ffedd5"
+      stroke: "#ea580c"
+      stroke-width: 2
+      border-radius: 8
+    }
+  }
+
+  vjepa-block-wide: {
+    shape: rectangle
+    width: 200
+    style: {
+      fill: "#ffedd5"
+      stroke: "#ea580c"
+      stroke-width: 2
+      border-radius: 8
+    }
+  }
+
+  vjepa-container: {
+    style: {
+      fill: "#fff7ed"
+      stroke: "#ea580c"
+      stroke-width: 2
+      stroke-dash: 4
+      border-radius: 8
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # FUNCTIONAL BLOCKS - Future (purple, dashed)
+  # ---------------------------------------------------------------------------
+
+  future-block: {
+    shape: rectangle
+    width: 140
+    style: {
+      fill: "#f3e8ff"
+      stroke: "#9333ea"
+      stroke-width: 2
+      stroke-dash: 5
+      border-radius: 8
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # DATA TYPES - External Modalities (grey)
+  # ---------------------------------------------------------------------------
+
+  modality: {
+    shape: parallelogram
+    width: 120
+    style: {
+      fill: "#f3f4f6"
+      stroke: "#6b7280"
+      stroke-width: 1
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # DATA TYPES - Internal Representations (yellow)
+  # ---------------------------------------------------------------------------
+
+  internal-data: {
+    shape: parallelogram
+    style: {
+      fill: "#fef3c7"
+      stroke: "#d97706"
+      stroke-width: 1
+    }
+  }
+
+  kv-cache: {
+    shape: cylinder
+    style: {
+      fill: "#fef3c7"
+      stroke: "#d97706"
+      stroke-width: 1
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # CONTAINERS (neutral)
+  # ---------------------------------------------------------------------------
+
+  container: {
+    style: {
+      fill: "#f8fafc"
+      stroke: "#94a3b8"
+      stroke-width: 1
+      border-radius: 8
+    }
+  }
+
+  section-label: {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  invisible: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+  }
+
+  # ---------------------------------------------------------------------------
+  # LEGEND
+  # ---------------------------------------------------------------------------
+
+  legend-box: {
+    style: {
+      fill: "#ffffff"
+      stroke: "#e5e7eb"
+      stroke-width: 1
+      border-radius: 8
+    }
+  }
+
+  legend-vllm: {
+    style: {
+      fill: "#dbeafe"
+      stroke: "#2563eb"
+      stroke-width: 2
+      border-radius: 4
+    }
+  }
+
+  legend-omni: {
+    style: {
+      fill: "#dcfce7"
+      stroke: "#16a34a"
+      stroke-width: 2
+      border-radius: 4
+    }
+  }
+
+  legend-modality: {
+    shape: parallelogram
+    style: {
+      fill: "#f3f4f6"
+      stroke: "#6b7280"
+      stroke-width: 1
+    }
+  }
+
+  legend-internal: {
+    shape: parallelogram
+    style: {
+      fill: "#fef3c7"
+      stroke: "#d97706"
+      stroke-width: 1
+    }
+  }
+
+  legend-vjepa: {
+    style: {
+      fill: "#ffedd5"
+      stroke: "#ea580c"
+      stroke-width: 2
+      border-radius: 4
+    }
+  }
+
+  legend-future: {
+    style: {
+      fill: "#f3e8ff"
+      stroke: "#9333ea"
+      stroke-width: 2
+      stroke-dash: 5
+      border-radius: 4
+    }
+  }
+}

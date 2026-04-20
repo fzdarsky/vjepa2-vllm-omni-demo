@@ -1,0 +1,421 @@
+# vLLM + vLLM-Omni + V-JEPA Architecture (Stage-Based View)
+# Shows existing architecture plus V-JEPA extensions
+
+...@_base.d2
+
+direction: right
+
+title: "vLLM + vLLM-Omni + V-JEPA: Stage-Based Architecture" {
+  near: top-center
+  style.font-size: 20
+  style.bold: true
+}
+
+# ============================================================================
+# INPUT MODALITIES
+# ============================================================================
+
+inputs: "Inputs" {
+  class: container
+
+  text_in: "Text" { class: modality }
+  image_in: "Image" { class: modality }
+  video_in: "Video" { class: modality }
+  audio_in: "Audio" { class: modality }
+  action_in: "Action\n(future)" { class: future-block }
+}
+
+# ============================================================================
+# IOPROCESSOR (Optional - for custom input handling)
+# ============================================================================
+
+ioprocessor: "IOProcessor\n(optional)" {
+  class: omni-container
+  style.stroke-dash: 4
+
+  parse: "parse_data()" { class: omni-block }
+  preprocess: "pre_process()" { class: omni-block }
+
+  parse -> preprocess
+}
+
+# ============================================================================
+# V-JEPA IOPROCESSOR (Video preprocessing)
+# ============================================================================
+
+vision_ioprocessor: "Vision IOProcessor" {
+  class: vjepa-container
+  style.stroke-dash: 0
+
+  video_decode: "Decode\n(NVDEC, VA-API, FFmpeg)" { class: vjepa-block; width: 180 }
+  frame_buffer: "FrameBuffer\n(N frames, stride=S)" { class: vjepa-block; width: 180 }
+  patchify_normalize: "Patchify\n& Normalize" { class: vjepa-block }
+
+  video_decode -> frame_buffer -> patchify_normalize
+}
+
+# ============================================================================
+# STAGE 0: V-JEPA ENCODER (Alternative to Thinker for video)
+# ============================================================================
+
+stage0_vjepa: "Stage 0: V-JEPA Encoder" {
+  class: omni-stage
+
+  vit_encoder: "ViT Encoder" {
+    class: vjepa-container
+    style.stroke-dash: 0
+
+    patch_embed: "Patch\nEmbedding" { class: vjepa-block }
+    pos_embed: "Position\nEmbedding" { class: vjepa-block }
+    vit_layers: "ViT Layers 1..L\n(IsAttentionFree)" { class: vjepa-block }
+    flash_attn: "Flash Attention\n(bidirectional)" { class: vllm-block }
+
+    patch_embed -> pos_embed -> vit_layers
+    vit_layers -> flash_attn: "uses"
+  }
+}
+
+# ============================================================================
+# STAGE 0: THINKER (Encoder + LLM)
+# ============================================================================
+
+stage0: "Stage 0: Thinker" {
+  class: omni-stage
+
+  encoders: "Encoders" {
+    class: container
+
+    # vLLM Core
+    tokenizer: "Tokenizer\n(BPE/SentencePiece)" { class: vllm-encoder }
+    clip: "CLIP/SigLIP\n(Vision)" { class: vllm-encoder }
+    whisper_enc: "Whisper Enc\n(Speech)" { class: vllm-encoder }
+
+    # vLLM-Omni
+    qwen_audio: "Qwen Audio\nEncoder" { class: omni-encoder }
+    fish_enc: "Fish Speech\nEncoder" { class: omni-encoder }
+    cosy_enc: "CosyVoice\nEncoder" { class: omni-encoder }
+    mimo_enc: "MiMo Audio\nEncoder" { class: omni-encoder }
+  }
+
+  embedding: "Embedding" {
+    class: vllm-container
+
+    tok_embed: "Token\nEmbedding" { class: vllm-small }
+    pos_embed: "Position\n(RoPE)" { class: vllm-small }
+    mm_merge: "Multimodal\nMerge" { class: vllm-small }
+
+    tok_embed -> pos_embed
+    pos_embed -> mm_merge
+  }
+
+  transformer: "Transformer Stack" {
+    class: vllm-container
+
+    layer_n: "Layer 1..N" {
+      class: vllm-layer
+
+      norm1: "RMSNorm" { class: vllm-small }
+      attn: "Attention\n(Q,K,V → Out)" { class: vllm-block }
+      kv: "KV\nCache" { class: kv-cache }
+      norm2: "RMSNorm" { class: vllm-small }
+      ffn: "FFN/MLP\n(Gate↑↓)" { class: vllm-block }
+
+      norm1 -> attn -> norm2 -> ffn
+      attn <-> kv: "" { style.stroke-dash: 3 }
+    }
+
+    moe: "MoE\n(optional)" {
+      class: vllm-layer
+      style.stroke-dash: 3
+
+      router: "Router" { class: vllm-sampler }
+      experts: "Experts\n(FFN x N)" { class: vllm-small }
+
+      router -> experts
+    }
+  }
+
+  heads: "Output Heads" {
+    class: container
+
+    lm_head: "LM Head\n(→ logits)" { class: vllm-decoder }
+    sampler: "Sampler\n(top-k/p)" { class: vllm-sampler }
+    detokenizer: "Detokenizer" { class: vllm-decoder }
+    pooler: "Pooler\n(embed)" { class: vllm-decoder }
+
+    lm_head -> sampler: "logits"
+    sampler -> detokenizer: "token_ids"
+  }
+
+  # Internal Stage 0 flow: Encoders to Embedding
+  encoders.tokenizer -> embedding.tok_embed: "token_ids"
+  encoders.clip -> embedding.mm_merge: "img_embeds"
+  encoders.whisper_enc -> embedding.mm_merge: "audio_embeds"
+  encoders.qwen_audio -> embedding.mm_merge
+  encoders.fish_enc -> embedding.mm_merge
+  encoders.cosy_enc -> embedding.mm_merge
+  encoders.mimo_enc -> embedding.mm_merge
+
+  # Internal Stage 0 flow: Embedding to Transformer to Heads
+  embedding.mm_merge -> transformer: "hidden_states"
+  transformer -> heads.lm_head: "hidden_states"
+  transformer -> heads.pooler: "hidden_states"
+}
+
+# ============================================================================
+# CONNECTOR + STAGE INPUT PROCESSOR
+# ============================================================================
+
+connector: "OmniConnector\n+ StageInputProcessor\n(async_chunk)" {
+  class: omni-connector
+  style.stroke-width: 3
+}
+
+# ============================================================================
+# STAGE 1: V-JEPA PREDICTOR (Alternative decoder for video understanding)
+# ============================================================================
+
+stage1_vjepa: "Stage 1: V-JEPA Predictor" {
+  class: omni-stage
+
+  action_encoder: "Action Encoder\n(future)" { class: future-block }
+
+  predictor: "JEPA Predictor\n(latent prediction)" { class: vjepa-block }
+
+  latent_buffer: "Running\nLatent Buffer" {
+    shape: cylinder
+    style.fill: "#ffedd5"
+    style.stroke: "#ea580c"
+    style.stroke-width: 2
+  }
+
+  pooler: "Attentive Pooler" { class: vjepa-block }
+
+  classifier: "Task Head\n(classification, etc.)" { class: vjepa-block }
+
+  action_encoder -> predictor: "action\nembed" {
+    style.stroke: "#9333ea"
+    style.stroke-dash: 5
+  }
+  predictor <-> latent_buffer: "context" {
+    style.stroke: "#ea580c"
+    style.stroke-dash: 3
+  }
+  predictor -> pooler: "predicted\nlatents"
+  pooler -> classifier: "pooled"
+}
+
+# ============================================================================
+# STAGE 1+: DECODERS (TTS, Image, Video Generation)
+# ============================================================================
+
+stage1: "Stage 1+: Decoders" {
+  class: omni-stage
+
+  tts_section: "Text-to-Speech" {
+    class: omni-section
+
+    qwen_tts: "Qwen3-TTS\nCode2Wav" { class: omni-decoder }
+    cosy_dec: "CosyVoice\nDecoder" { class: omni-decoder }
+    fish_dec: "Fish Speech\nDecoder" { class: omni-decoder }
+    voxtral: "Voxtral\nTTS" { class: omni-decoder }
+  }
+
+  image_section: "Image Generation" {
+    class: omni-section
+
+    flux: "Flux\n(DiT)" { class: omni-decoder }
+    sd3: "SD3\n(DiT)" { class: omni-decoder }
+    hunyuan_img: "Hunyuan\nImage" { class: omni-decoder }
+    glm_img: "GLM\nImage" { class: omni-decoder }
+  }
+
+  video_section: "Video Generation" {
+    class: omni-section
+
+    hunyuan_vid: "Hunyuan\nVideo" { class: omni-decoder }
+    ltx: "LTX\nVideo" { class: omni-decoder }
+  }
+
+  postprocess: "post_process()\n(IOProcessor)" {
+    class: omni-block
+    style.stroke-dash: 4
+  }
+}
+
+# ============================================================================
+# OUTPUT MODALITIES
+# ============================================================================
+
+outputs: "Outputs" {
+  class: container
+
+  text_out: "Text" { class: modality }
+  embed_out: "Embedding" { class: modality }
+  audio_out: "Audio" { class: modality }
+  image_out: "Image" { class: modality }
+  video_out: "Video" { class: modality }
+  predictions_out: "Predictions\n(V-JEPA)" { class: modality }
+}
+
+# ============================================================================
+# STANDARD DATA FLOWS (solid lines - existing vLLM/vLLM-Omni)
+# ============================================================================
+
+# Text path (direct to tokenizer)
+inputs.text_in -> stage0.encoders.tokenizer {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+# Image path (direct to CLIP)
+inputs.image_in -> stage0.encoders.clip {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+# Video path (frames to CLIP) - existing
+inputs.video_in -> stage0.encoders.clip: "frames" {
+  style.stroke: "#2563eb"
+  style.stroke-width: 1
+  style.stroke-dash: 3
+}
+
+# Audio paths (direct to encoders)
+inputs.audio_in -> stage0.encoders.whisper_enc {
+  style.stroke: "#2563eb"
+}
+inputs.audio_in -> stage0.encoders.qwen_audio {
+  style.stroke: "#16a34a"
+}
+inputs.audio_in -> stage0.encoders.fish_enc {
+  style.stroke: "#16a34a"
+}
+inputs.audio_in -> stage0.encoders.cosy_enc {
+  style.stroke: "#16a34a"
+}
+inputs.audio_in -> stage0.encoders.mimo_enc {
+  style.stroke: "#16a34a"
+}
+
+# ============================================================================
+# IOPROCESSOR PATH (dashed - optional alternative)
+# ============================================================================
+
+inputs -> ioprocessor: "custom\ninput" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+ioprocessor -> stage0: "processed\ndata" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+# ============================================================================
+# INTER-STAGE FLOW (existing vLLM-Omni)
+# ============================================================================
+
+# Stage 0 to Connector (for multi-stage pipelines)
+stage0 -> connector: "hidden_states\n/ codes" {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+# Connector to Stage 1
+connector -> stage1: "stage_input" {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+# ============================================================================
+# V-JEPA DATA FLOW (orange - new extension)
+# ============================================================================
+
+# Video to Visio IOProcessor
+inputs.video_in -> vision_ioprocessor: "video\nstream" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# Vision IOProcessor to CLIP/SigLIP encoder (optional)
+vision_ioprocessor -> stage0.encoders.clip: "frames" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 1
+  style.stroke-dash: 3
+}
+
+# Vision IOProcessor to V-JEPA Encoder
+vision_ioprocessor -> stage0_vjepa: "tubelets\n(B,N,C,H,W)" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# V-JEPA Encoder to Connector
+stage0_vjepa -> connector: "context\nlatents" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# Connector to V-JEPA Predictor
+connector -> stage1_vjepa: "latents" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# Action input to V-JEPA Predictor (future)
+inputs.action_in -> stage1_vjepa.action_encoder: "action\ninput" {
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
+}
+
+# V-JEPA Predictor to Predictions output
+stage1_vjepa.classifier -> outputs.predictions_out: "top-k\nlabels" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# ============================================================================
+# OUTPUT FLOWS (existing)
+# ============================================================================
+
+# Direct text output (single-stage, bypasses Stage 1)
+stage0.heads.detokenizer -> outputs.text_out {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+stage0.heads.pooler -> outputs.embed_out {
+  style.stroke: "#2563eb"
+}
+
+# Multi-stage outputs
+stage1.tts_section -> outputs.audio_out {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+stage1.image_section -> outputs.image_out {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+stage1.video_section -> outputs.video_out {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+# ============================================================================
+# LEGEND
+# ============================================================================
+
+legend: {
+  near: bottom-right
+  class: legend-box
+
+  l1: "vLLM Core" { class: legend-vllm }
+  l2: "vLLM-Omni" { class: legend-omni }
+  l3: "V-JEPA (new)" { class: legend-vjepa }
+  l4: "Future (JEPA-AC)" { class: legend-future }
+  l5: "Modality" { class: legend-modality }
+}

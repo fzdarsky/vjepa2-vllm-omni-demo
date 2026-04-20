@@ -1,0 +1,300 @@
+# vLLM + vLLM-Omni Architecture (Stage-Based View)
+# Shows stage graph with standard paths and IOProcessor alternative
+
+...@_base.d2
+
+direction: right
+
+title: "vLLM + vLLM-Omni: Stage-Based Architecture" {
+  near: top-center
+  style.font-size: 20
+  style.bold: true
+}
+
+# ============================================================================
+# INPUT MODALITIES
+# ============================================================================
+
+inputs: "Inputs" {
+  class: container
+
+  text_in: "Text" { class: modality }
+  image_in: "Image" { class: modality }
+  video_in: "Video" { class: modality }
+  audio_in: "Audio" { class: modality }
+}
+
+# ============================================================================
+# IOPROCESSOR (Optional - for custom input handling)
+# ============================================================================
+
+ioprocessor: "IOProcessor\n(optional)" {
+  class: omni-container
+  style.stroke-dash: 4
+
+  parse: "parse_data()" { class: omni-block }
+  preprocess: "pre_process()" { class: omni-block }
+
+  parse -> preprocess
+}
+
+# ============================================================================
+# STAGE 0: THINKER (Encoder + LLM)
+# ============================================================================
+
+stage0: "Stage 0: Thinker" {
+  class: omni-stage
+
+  encoders: "Encoders" {
+    class: container
+
+    # vLLM Core
+    tokenizer: "Tokenizer\n(BPE/SentencePiece)" { class: vllm-encoder }
+    clip: "CLIP/SigLIP\n(Vision)" { class: vllm-encoder }
+    whisper_enc: "Whisper Enc\n(Speech)" { class: vllm-encoder }
+
+    # vLLM-Omni
+    qwen_audio: "Qwen Audio\nEncoder" { class: omni-encoder }
+    fish_enc: "Fish Speech\nEncoder" { class: omni-encoder }
+    cosy_enc: "CosyVoice\nEncoder" { class: omni-encoder }
+    mimo_enc: "MiMo Audio\nEncoder" { class: omni-encoder }
+  }
+
+  embedding: "Embedding" {
+    class: vllm-container
+
+    tok_embed: "Token\nEmbedding" { class: vllm-small }
+    pos_embed: "Position\n(RoPE)" { class: vllm-small }
+    mm_merge: "Multimodal\nMerge" { class: vllm-small }
+
+    tok_embed -> pos_embed
+    pos_embed -> mm_merge
+  }
+
+  transformer: "Transformer Stack" {
+    class: vllm-container
+
+    layer_n: "Layer 1..N" {
+      class: vllm-layer
+
+      norm1: "RMSNorm" { class: vllm-small }
+      attn: "Attention\n(Q,K,V → Out)" { class: vllm-block }
+      kv: "KV\nCache" { class: kv-cache }
+      norm2: "RMSNorm" { class: vllm-small }
+      ffn: "FFN/MLP\n(Gate↑↓)" { class: vllm-block }
+
+      norm1 -> attn -> norm2 -> ffn
+      attn <-> kv: "" { style.stroke-dash: 3 }
+    }
+
+    moe: "MoE\n(optional)" {
+      class: vllm-layer
+      style.stroke-dash: 3
+
+      router: "Router" { class: vllm-sampler }
+      experts: "Experts\n(FFN x N)" { class: vllm-small }
+
+      router -> experts
+    }
+  }
+
+  heads: "Output Heads" {
+    class: container
+
+    lm_head: "LM Head\n(→ logits)" { class: vllm-decoder }
+    sampler: "Sampler\n(top-k/p)" { class: vllm-sampler }
+    detokenizer: "Detokenizer" { class: vllm-decoder }
+    pooler: "Pooler\n(embed)" { class: vllm-decoder }
+
+    lm_head -> sampler: "logits"
+    sampler -> detokenizer: "token_ids"
+  }
+
+  # Internal Stage 0 flow: Encoders to Embedding
+  encoders.tokenizer -> embedding.tok_embed: "token_ids"
+  encoders.clip -> embedding.mm_merge: "img_embeds"
+  encoders.whisper_enc -> embedding.mm_merge: "audio_embeds"
+  encoders.qwen_audio -> embedding.mm_merge
+  encoders.fish_enc -> embedding.mm_merge
+  encoders.cosy_enc -> embedding.mm_merge
+  encoders.mimo_enc -> embedding.mm_merge
+
+  # Internal Stage 0 flow: Embedding to Transformer to Heads
+  embedding.mm_merge -> transformer: "hidden_states"
+  transformer -> heads.lm_head: "hidden_states"
+  transformer -> heads.pooler: "hidden_states"
+}
+
+# ============================================================================
+# CONNECTOR + STAGE INPUT PROCESSOR
+# ============================================================================
+
+connector: "OmniConnector\n+ StageInputProcessor\n(async_chunk)" {
+  class: omni-connector
+  style.stroke-width: 3
+}
+
+# ============================================================================
+# STAGE 1+: DECODERS (TTS, Image, Video Generation)
+# ============================================================================
+
+stage1: "Stage 1+: Decoders" {
+  class: omni-stage
+
+  tts_section: "Text-to-Speech" {
+    class: omni-section
+
+    qwen_tts: "Qwen3-TTS\nCode2Wav" { class: omni-decoder }
+    cosy_dec: "CosyVoice\nDecoder" { class: omni-decoder }
+    fish_dec: "Fish Speech\nDecoder" { class: omni-decoder }
+    voxtral: "Voxtral\nTTS" { class: omni-decoder }
+  }
+
+  image_section: "Image Generation" {
+    class: omni-section
+
+    flux: "Flux\n(DiT)" { class: omni-decoder }
+    sd3: "SD3\n(DiT)" { class: omni-decoder }
+    hunyuan_img: "Hunyuan\nImage" { class: omni-decoder }
+    glm_img: "GLM\nImage" { class: omni-decoder }
+  }
+
+  video_section: "Video Generation" {
+    class: omni-section
+
+    hunyuan_vid: "Hunyuan\nVideo" { class: omni-decoder }
+    ltx: "LTX\nVideo" { class: omni-decoder }
+  }
+
+  postprocess: "post_process()\n(IOProcessor)" {
+    class: omni-block
+    style.stroke-dash: 4
+  }
+}
+
+# ============================================================================
+# OUTPUT MODALITIES
+# ============================================================================
+
+outputs: "Outputs" {
+  class: container
+
+  text_out: "Text" { class: modality }
+  embed_out: "Embedding" { class: modality }
+  audio_out: "Audio" { class: modality }
+  image_out: "Image" { class: modality }
+  video_out: "Video" { class: modality }
+}
+
+# ============================================================================
+# STANDARD DATA FLOWS (solid lines)
+# ============================================================================
+
+# Text path (direct to tokenizer)
+inputs.text_in -> stage0.encoders.tokenizer {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+# Image path (direct to CLIP)
+inputs.image_in -> stage0.encoders.clip {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+# Video path (frames to CLIP)
+inputs.video_in -> stage0.encoders.clip: "frames" {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+# Audio paths (direct to encoders)
+inputs.audio_in -> stage0.encoders.whisper_enc {
+  style.stroke: "#2563eb"
+}
+inputs.audio_in -> stage0.encoders.qwen_audio {
+  style.stroke: "#16a34a"
+}
+inputs.audio_in -> stage0.encoders.fish_enc {
+  style.stroke: "#16a34a"
+}
+inputs.audio_in -> stage0.encoders.cosy_enc {
+  style.stroke: "#16a34a"
+}
+inputs.audio_in -> stage0.encoders.mimo_enc {
+  style.stroke: "#16a34a"
+}
+
+# ============================================================================
+# IOPROCESSOR PATH (dashed - optional alternative)
+# ============================================================================
+
+inputs -> ioprocessor: "custom\ninput" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+ioprocessor -> stage0: "processed\ndata" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+# ============================================================================
+# INTER-STAGE FLOW
+# ============================================================================
+
+# Stage 0 to Connector (for multi-stage pipelines)
+stage0 -> connector: "hidden_states\n/ codes" {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+# Connector to Stage 1
+connector -> stage1: "stage_input" {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+# ============================================================================
+# OUTPUT FLOWS
+# ============================================================================
+
+# Direct text output (single-stage, bypasses Stage 1)
+stage0.heads.detokenizer -> outputs.text_out {
+  style.stroke: "#2563eb"
+  style.stroke-width: 2
+}
+
+stage0.heads.pooler -> outputs.embed_out {
+  style.stroke: "#2563eb"
+}
+
+# Multi-stage outputs
+stage1.tts_section -> outputs.audio_out {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+stage1.image_section -> outputs.image_out {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+stage1.video_section -> outputs.video_out {
+  style.stroke: "#16a34a"
+  style.stroke-width: 2
+}
+
+# ============================================================================
+# LEGEND
+# ============================================================================
+
+legend: {
+  near: bottom-right
+  class: legend-box
+
+  l1: "vLLM Core" { class: legend-vllm }
+  l2: "vLLM-Omni" { class: legend-omni }
+  l3: "Modality" { class: legend-modality }
+  l4: "Stage" { class: omni-stage; style.stroke-width: 2 }
+}

@@ -1,0 +1,97 @@
+# Visual Nomenclature for vLLM / vLLM-Omni Architecture Diagrams
+# Reference sheet showing all shapes, colors, and conventions
+
+...@_base.d2
+
+direction: down
+
+title: "Visual Nomenclature" {
+  near: top-center
+  style.font-size: 24
+  style.bold: true
+}
+
+# ============================================================================
+# SHAPE DEFINITIONS
+# ============================================================================
+
+shapes_section: "1. Functional Block Shapes" {
+  class: container
+
+  encoder_shape: "Encoder\n(input → internal)" { class: vllm-encoder }
+  transformer_shape: "Transformer Block\n(internal → internal)" { class: vllm-block }
+  decoder_shape: "Decoder\n(internal → output)" { class: vllm-decoder }
+  sampler_shape: "Sampler\n(logits → tokens)" { class: vllm-sampler }
+
+  note1: "Parallelograms for I/O\nRectangles for processing\nHexagons for selection" {
+    shape: text
+    style.font-size: 11
+  }
+}
+
+# ============================================================================
+# COLOR DEFINITIONS
+# ============================================================================
+
+colors_section: "2. Color Coding" {
+  class: container
+
+  vllm_color: "vLLM Core" { class: legend-vllm }
+  omni_color: "vLLM-Omni\nAdditions" { class: legend-omni }
+  stage_color: "Stage\nContainer" { class: omni-stage }
+  modality_color: "External\nModality" { class: legend-modality }
+  internal_color: "Internal\nRepresentation" { class: legend-internal }
+  connector_color: "Connector\n(inter-stage)" { class: omni-connector }
+}
+
+# ============================================================================
+# DATA TYPE SHAPES
+# ============================================================================
+
+data_section: "3. Data Types" {
+  class: container
+
+  external: "External Modalities (grey)" { class: section-label }
+  text: "Text\nstring" { class: modality }
+  audio: "Audio\nwaveform" { class: modality }
+  image: "Image\npixels" { class: modality }
+  video: "Video\nframes" { class: modality }
+
+  internal: "Internal Representations (yellow)" { class: section-label }
+  tokens: "Token IDs\nlist[int]" { class: internal-data }
+  embeddings: "Embeddings\n[B, S, D]" { class: internal-data }
+  hidden: "Hidden States\n[B, S, D]" { class: internal-data }
+  logits: "Logits\n[B, V]" { class: internal-data }
+  kv_cache: "KV Cache\n[T, H, D]" { class: kv-cache }
+}
+
+# ============================================================================
+# ARROW STYLES
+# ============================================================================
+
+arrows_section: "4. Arrow Styles" {
+  class: container
+
+  a1: "Data" { class: invisible }
+  a2: "Flow" { class: invisible }
+  a1 -> a2: "solid black" {
+    style.stroke: "#000000"
+    style.stroke-width: 2
+  }
+
+  b1: "Async" { class: invisible }
+  b2: "Transfer" { class: invisible }
+  b1 -> b2: "dashed green" {
+    style.stroke: "#16a34a"
+    style.stroke-width: 2
+    style.stroke-dash: 4
+  }
+
+  c1: "Optional" { class: invisible }
+  c2: "Path" { class: invisible }
+  c1 -> c2: "dotted gray" {
+    style.stroke: "#9ca3af"
+    style.stroke-width: 1
+    style.stroke-dash: 2
+  }
+}

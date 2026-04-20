@@ -1,0 +1,156 @@
+# Interface Boundaries: IOProcessor vs Stage Graph
+# Clarifies the responsibility split in the hybrid architecture
+
+...@_base.d2
+
+direction: down
+
+title: "Interface Boundaries: Stage Graph vs IOProcessor" {
+  near: top-center
+  style.font-size: 24
+  style.bold: true
+}
+
+# ============================================================================
+# STAGE GRAPH (TOP LEVEL)
+# ============================================================================
+
+stage_graph: "vLLM-Omni Stage Graph" {
+  class: omni-container
+  style.stroke-width: 3
+  style.border-radius: 16
+
+  label_responsibilities: "RESPONSIBILITIES" { class: section-label }
+
+  r1: "Request routing\nand scheduling" { class: omni-block-wide; style.stroke-width: 1 }
+  r2: "Inter-stage communication\n(OmniConnector)" { class: omni-block-wide; style.stroke-width: 1 }
+  r3: "Pipeline orchestration\n(async_chunk)" { class: omni-block-wide; style.stroke-width: 1 }
+  r4: "Production serving\n(HTTP/gRPC, metrics)" { class: omni-block-wide; style.stroke-width: 1 }
+  r5: "Stage lifecycle\nmanagement" { class: omni-block-wide; style.stroke-width: 1 }
+}
+
+# ============================================================================
+# STAGES CONTAINER
+# ============================================================================
+
+stages: {
+  class: invisible
+
+  # ----------------------------------------
+  # STAGE 0: ENCODER
+  # ----------------------------------------
+  stage0: "Stage 0: Encoder" {
+    class: omni-stage
+
+    io0: "IOProcessor" {
+      class: vjepa-container
+      style.stroke-dash: 0
+
+      label_io: "RESPONSIBILITIES" { class: section-label }
+      parse: "parse_data()\nValidate video input format" { class: vjepa-block-wide; style.stroke-width: 1 }
+      pre: "pre_process()\nDecode + FrameBuffer\nPatchify & Normalize" { class: vjepa-block-wide; style.stroke-width: 1 }
+      skip: "skip_tokenizer_init = True\nNo text tokenization" { class: vjepa-block-wide; style.stroke-width: 1 }
+      embed: "embed_input_ids()\nReturns empty tensor" { class: vjepa-block-wide; style.stroke-width: 1 }
+    }
+
+    model0: "ViT-L Encoder\n(VllmModel.forward)" { class: vjepa-block-wide }
+    flash: "Flash Attention 3/4" { class: vllm-block; style.stroke-width: 1; width: 200 }
+
+    io0 -> model0: "tubelets\n(B, N, C, H, W)"
+    model0 -> flash: "uses"
+  }
+
+  # ----------------------------------------
+  # CONNECTOR
+  # ----------------------------------------
+  connector: "SharedMemoryConnector" {
+    class: omni-connector-wide
+
+    put: "put(stage_0, stage_1, latents)" { class: omni-block-wide; style.stroke-width: 1 }
+    get: "get(stage_0, stage_1) -> latents" { class: omni-block-wide; style.stroke-width: 1 }
+    latency: "< 10ms handoff" { class: omni-block-wide; style.stroke-width: 1; style.bold: true }
+  }
+
+  # ----------------------------------------
+  # STAGE 1: PREDICTOR
+  # ----------------------------------------
+  stage1: "Stage 1: Predictor" {
+    class: omni-stage
+
+    io1: "IOProcessor" {
+      class: vjepa-container
+      style.stroke-dash: 0
+
+      label_io1: "RESPONSIBILITIES" { class: section-label }
+      parse1: "parse_data()\nValidate latent format" { class: vjepa-block-wide; style.stroke-width: 1 }
+      pre1: "pre_process()\nAction input prep (zeros stub)" { class: future-block; style.stroke-width: 1; width: 200 }
+      post1: "post_process()\nLogits -> Top-K labels" { class: vjepa-block-wide; style.stroke-width: 1 }
+    }
+
+    model1: "Predictor + Pooler\n(VllmModel.forward)" { class: vjepa-block-wide }
+    classifier: "Task Head\n(classification, etc.)" { class: vjepa-block-wide }
+
+    io1 -> model1: "latents + action"
+    model1 -> classifier
+  }
+
+  # Stage connections
+  stage0 -> connector: "context latents\n(1, 4097, 1024)" {
+    style.stroke: "#16a34a"
+  }
+  connector -> stage1 {
+    style.stroke: "#16a34a"
+  }
+}
+
+# ============================================================================
+# ORCHESTRATOR CONTROL FLOW
+# ============================================================================
+
+orchestrator: "Orchestrator._orchestration_loop()" {
+  class: omni-block-wide
+
+  poll: "Poll stage outputs" { class: omni-block-wide; style.stroke-width: 1 }
+  route: "Route to next stage" { class: omni-block-wide; style.stroke-width: 1 }
+  output: "Send final output" { class: omni-block-wide; style.stroke-width: 1 }
+
+  poll -> route -> output
+}
+
+# ============================================================================
+# MAIN STRUCTURE
+# ============================================================================
+
+stage_graph -> stages: "manages" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+stage_graph -> orchestrator: "runs" {
+  style.stroke: "#16a34a"
+}
+
+orchestrator -> stages.stage0: "submit request" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+orchestrator -> stages.stage1: "forward output" {
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+}
+
+# ============================================================================
+# LEGEND
+# ============================================================================
+
+legend: {
+  near: bottom-right
+  class: legend-box
+
+  title: "Legend" { style.font-size: 14; style.bold: true }
+  sg: "Stage Graph\n(Orchestration)" { class: legend-omni }
+  io: "IOProcessor\n(Model I/O)" { class: legend-vjepa }
+  vllm: "vLLM Core\n(Flash Attn)" { class: legend-vllm }
+  future: "Future\n(Action-Cond)" { class: legend-future }
+}

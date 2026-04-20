@@ -1,0 +1,269 @@
+# Timing Diagram: Stride=8 Overlap Strategy with async_chunk
+# Shows how predictions are produced every ~94ms instead of 188ms
+
+...@_base.d2
+
+direction: right
+
+title: "Timing Diagram: Stride=8 Overlap with async_chunk" {
+  near: top-center
+  style.font-size: 24
+  style.bold: true
+}
+
+# ============================================================================
+# TIME AXIS
+# ============================================================================
+
+time_axis: "Time (ms)" {
+  style: {
+    fill: transparent
+    stroke: transparent
+    font-size: 14
+    bold: true
+  }
+}
+
+t0: "0" { style: { fill: transparent; stroke: transparent } }
+t94: "94" { style: { fill: transparent; stroke: transparent } }
+t188: "188" { style: { fill: transparent; stroke: transparent } }
+t282: "282" { style: { fill: transparent; stroke: transparent } }
+t376: "376" { style: { fill: transparent; stroke: transparent } }
+
+time_axis -> t0 -> t94 -> t188 -> t282 -> t376: "" {
+  style.stroke: "#6b7280"
+  style.stroke-width: 1
+}
+
+# ============================================================================
+# SWIM LANES
+# ============================================================================
+
+lanes: {
+  style: {
+    fill: transparent
+    stroke: transparent
+  }
+
+  # ----------------------------------------
+  # FRAME INGESTION
+  # ----------------------------------------
+  frame_lane: "Frame\nIngestion" {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  frames: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+
+    f0_7: "Frames 0-7" { class: modality; shape: rectangle }
+    f8_15: "Frames 8-15" { class: modality; shape: rectangle }
+    f16_23: "Frames 16-23" { class: modality; shape: rectangle }
+    f24_31: "Frames 24-31" { class: modality; shape: rectangle }
+    f32_39: "Frames 32-39" { class: modality; shape: rectangle }
+
+    f0_7 -> f8_15 -> f16_23 -> f24_31 -> f32_39
+  }
+
+  # ----------------------------------------
+  # CLIP ASSEMBLY (FrameBuffer)
+  # ----------------------------------------
+  clip_lane: "Clip Assembly\n(FrameBuffer)" {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  clips: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+
+    clip0: "Clip 0\n(frames 0-15)" { class: vjepa-block }
+    clip1: "Clip 1\n(frames 8-23)" { class: vjepa-block }
+    clip2: "Clip 2\n(frames 16-31)" { class: vjepa-block }
+    clip3: "Clip 3\n(frames 24-39)" { class: vjepa-block }
+
+    # Overlapping clips
+    overlap01: "8-frame\noverlap" { class: internal-data; shape: rectangle; width: 80; height: 40 }
+    overlap12: "8-frame\noverlap" { class: internal-data; shape: rectangle; width: 80; height: 40 }
+
+    clip0 -> clip1 -> clip2 -> clip3
+    clip0 -> overlap01
+    clip1 -> overlap01
+    clip1 -> overlap12
+    clip2 -> overlap12
+  }
+
+  # ----------------------------------------
+  # STAGE 0 (Encoder)
+  # ----------------------------------------
+  stage0_lane: "Stage 0\n(Encoder)" {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  stage0: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+
+    enc0: "Encode Clip 0\n~123ms" { class: omni-block }
+    enc1: "Encode Clip 1\n~123ms" { class: omni-block }
+    enc2: "Encode Clip 2\n~123ms" { class: omni-block }
+    enc3: "Encode Clip 3\n~123ms" { class: omni-block }
+
+    enc0 -> enc1 -> enc2 -> enc3
+  }
+
+  # ----------------------------------------
+  # CONNECTOR TRANSFER
+  # ----------------------------------------
+  connector_lane: "Connector\nTransfer" {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  connectors: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+
+    xfer0: "<10ms" { class: omni-connector; style.font-size: 10 }
+    xfer1: "<10ms" { class: omni-connector; style.font-size: 10 }
+    xfer2: "<10ms" { class: omni-connector; style.font-size: 10 }
+    xfer3: "<10ms" { class: omni-connector; style.font-size: 10 }
+
+    xfer0 -> xfer1 -> xfer2 -> xfer3
+  }
+
+  # ----------------------------------------
+  # STAGE 1 (Predictor)
+  # ----------------------------------------
+  stage1_lane: "Stage 1\n(Predictor)" {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  stage1: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+
+    pred0: "Predict\n~55ms" { class: omni-block }
+    pred1: "Predict\n~55ms" { class: omni-block }
+    pred2: "Predict\n~55ms" { class: omni-block }
+    pred3: "Predict\n~55ms" { class: omni-block }
+
+    pred0 -> pred1 -> pred2 -> pred3
+  }
+
+  # ----------------------------------------
+  # OUTPUT
+  # ----------------------------------------
+  output_lane: "Output" {
+    style: {
+      fill: transparent
+      stroke: transparent
+      font-size: 12
+      bold: true
+    }
+  }
+
+  outputs: {
+    style: {
+      fill: transparent
+      stroke: transparent
+    }
+
+    out0: "P0" { class: vllm-block; style.bold: true }
+    out1: "P1" { class: vllm-block; style.bold: true }
+    out2: "P2" { class: vllm-block; style.bold: true }
+    out3: "P3" { class: vllm-block; style.bold: true }
+
+    out0 -> out1 -> out2 -> out3: "~94ms interval" {
+      style.stroke: "#2563eb"
+    }
+  }
+
+  # Lane connections (vertical flow)
+  frames.f0_7 -> clips.clip0
+  frames.f8_15 -> clips.clip0
+  frames.f8_15 -> clips.clip1
+
+  clips.clip0 -> stage0.enc0
+  clips.clip1 -> stage0.enc1
+  clips.clip2 -> stage0.enc2
+  clips.clip3 -> stage0.enc3
+
+  stage0.enc0 -> connectors.xfer0
+  stage0.enc1 -> connectors.xfer1
+  stage0.enc2 -> connectors.xfer2
+  stage0.enc3 -> connectors.xfer3
+
+  connectors.xfer0 -> stage1.pred0
+  connectors.xfer1 -> stage1.pred1
+  connectors.xfer2 -> stage1.pred2
+  connectors.xfer3 -> stage1.pred3
+
+  stage1.pred0 -> outputs.out0
+  stage1.pred1 -> outputs.out1
+  stage1.pred2 -> outputs.out2
+  stage1.pred3 -> outputs.out3
+}
+
+# ============================================================================
+# KEY METRICS
+# ============================================================================
+
+metrics: "Key Metrics" {
+  near: bottom-center
+  class: container
+
+  m1: "Clip length:\n16 frames" { class: modality; shape: rectangle; width: 160; height: 50 }
+  m2: "Stride: 8 frames\n(50% overlap)" { class: modality; shape: rectangle; width: 160; height: 50 }
+  m3: "Prediction interval:\n~94ms" { class: vllm-block; style.stroke-width: 1; width: 160; height: 50 }
+  m4: "vs. non-overlapping:\n188ms" { style.fill: "#fee2e2"; style.stroke: "#dc2626"; style.stroke-width: 1; style.border-radius: 4; width: 160; height: 50 }
+  m5: "Speedup:\n2x prediction rate" { class: omni-block; style.stroke-width: 1; style.bold: true; width: 160; height: 50 }
+}
+
+# ============================================================================
+# async_chunk ANNOTATION
+# ============================================================================
+
+async_note: "async_chunk enabled" {
+  near: top-right
+  class: omni-block
+
+  detail: "Orchestrator pre-warms Stage 1\nData flows incrementally\nNo blocking waits" {
+    class: omni-block
+    style.stroke-width: 1
+    width: 260
+  }
+}

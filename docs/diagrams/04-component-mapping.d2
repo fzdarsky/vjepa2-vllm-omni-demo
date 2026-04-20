@@ -1,0 +1,169 @@
+# Component Mapping: vjepa2-demo -> vLLM-Omni
+# Shows how existing demo components map to vLLM-Omni equivalents
+
+...@_base.d2
+
+direction: right
+
+title: "Component Mapping: vjepa2-demo -> vLLM-Omni" {
+  near: top-center
+  style.font-size: 24
+  style.bold: true
+}
+
+# ============================================================================
+# LEFT SIDE: vjepa2-demo (current implementation)
+# ============================================================================
+
+demo: "vjepa2-demo\n(Current Implementation)" {
+  class: vjepa-container
+  style.stroke-width: 3
+  style.border-radius: 16
+  style.stroke-dash: 0
+
+  entry: "Entry Points" { class: section-label }
+  main: "main.py\nFastAPI endpoints" { class: vjepa-block-wide }
+  websocket: "WebSocket\n/stream" { class: vjepa-block-wide }
+
+  video_label: "Video Processing" { class: section-label }
+  iter_clips: "iter_clips()\nvideo.py:11" { class: vjepa-block-wide }
+  frame_buffer: "FrameBuffer\npipeline.py:19-82" { class: vjepa-block-wide }
+  processor: "AutoVideoProcessor\nmodel.py:76" { class: vjepa-block-wide }
+
+  model_label: "Model Execution" { class: section-label }
+  vjepa_model: "VJepa2Model.predict()\nmodel.py:122-178" { class: vjepa-block-wide }
+  encoder: "vjepa2.encoder\n(HuggingFace)" { class: vjepa-block-wide }
+  predictor: "vjepa2.predictor\n(HuggingFace)" { class: vjepa-block-wide }
+  pooler: "pooler\n(attentive)" { class: vjepa-block-wide }
+
+  pipeline_label: "Pipeline Orchestration" { class: section-label }
+  inference_worker: "inference_worker\npipeline.py:163" { class: vjepa-block-wide }
+  stream_session: "StreamSession\npipeline.py:84" { class: vjepa-block-wide }
+}
+
+# ============================================================================
+# RIGHT SIDE: vLLM-Omni (target architecture)
+# ============================================================================
+
+omni: "vLLM-Omni\n(Target Architecture)" {
+  class: omni-container
+  style.stroke-width: 3
+  style.border-radius: 16
+
+  entry: "Entry Points" { class: section-label }
+  engine: "AsyncOmniEngine\nadd_request()" { class: omni-block-wide }
+  openai: "OpenAI API\n/v1/completions" { class: omni-block-wide }
+
+  video_label: "Video Processing" { class: section-label }
+  io_parse: "IOProcessor.parse_data()\nValidate input format" { class: vjepa-block-wide }
+  io_pre: "IOProcessor.pre_process()\nFrameBuffer + patchify" { class: vjepa-block-wide }
+  multimodal: "multi_modal_data\n{pixel_values: tensor}" { class: omni-block-wide }
+
+  model_label: "Model Execution" { class: section-label }
+  stage0: "Stage 0\nEncoder" { class: omni-block-wide }
+  vllm_model0: "VllmModel.forward()\nViT-L + Flash Attention" { class: vjepa-block-wide }
+  connector: "SharedMemoryConnector\nput() / get()" { class: omni-connector-wide }
+  stage1: "Stage 1\nPredictor" { class: omni-block-wide }
+  vllm_model1: "VllmModel.forward()\nPredictor + Pool + Classify" { class: vjepa-block-wide }
+
+  pipeline_label: "Pipeline Orchestration" { class: section-label }
+  orchestrator: "Orchestrator\n_orchestration_loop()" { class: omni-block-wide }
+  request_state: "OrchestratorRequestState\nrequest_id + state" { class: omni-block-wide }
+  io_post: "IOProcessor.post_process()\nLogits -> predictions" { class: vjepa-block-wide }
+}
+
+# ============================================================================
+# MAPPING ARROWS
+# ============================================================================
+
+demo.main -> omni.engine: "replaces" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.websocket -> omni.openai: "async_chunk streaming" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.iter_clips -> omni.io_parse: "moved to" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.frame_buffer -> omni.io_pre: "moved to" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.processor -> omni.io_pre: "merged into" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.vjepa_model -> omni.stage0: "split into stages" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.encoder -> omni.vllm_model0: "with Flash Attention" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.predictor -> omni.vllm_model1: "with pooler + classifier" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.pooler -> omni.vllm_model1: "fused into" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.inference_worker -> omni.orchestrator: "replaced by" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+demo.stream_session -> omni.request_state: "replaced by" {
+  style: {
+    stroke: "#6b7280"
+    stroke-width: 2
+  }
+}
+
+# ============================================================================
+# KEY TRANSFORMATIONS BOX
+# ============================================================================
+
+transformations: "Key Transformations" {
+  near: bottom-center
+  class: container
+
+  t1: "Single model ->\nMulti-stage pipeline" { class: modality; shape: rectangle; width: 200; height: 50 }
+  t2: "Custom preprocessing ->\nIOProcessor pattern" { class: modality; shape: rectangle; width: 200; height: 50 }
+  t3: "In-process tensors ->\nSharedMemoryConnector" { class: modality; shape: rectangle; width: 200; height: 50 }
+  t4: "Eager attention ->\nFlash Attention 3/4" { class: modality; shape: rectangle; width: 200; height: 50 }
+  t5: "Custom server ->\nvLLM production infra" { class: modality; shape: rectangle; width: 200; height: 50 }
+}
