@@ -13,14 +13,18 @@ def test_decode_backend_is_abstract():
     assert issubclass(DecodeBackend, ABC)
 
 
-def test_ffmpeg_is_available_with_ffmpeg():
-    with patch("shutil.which", return_value="/usr/bin/ffmpeg"):
-        assert FFmpegBackend.is_available() is True
+def test_ffmpeg_is_available_with_av():
+    # av is already importable (installed in venv)
+    assert FFmpegBackend.is_available() is True
 
 
-def test_ffmpeg_is_available_without():
-    with patch("shutil.which", return_value=None):
-        assert FFmpegBackend.is_available() is False
+def test_ffmpeg_is_available_without_av():
+    import sys
+    # Temporarily remove av from modules to simulate ImportError
+    with patch.dict(sys.modules, {"av": None}):
+        # Force re-import check by making import fail
+        with patch("builtins.__import__", side_effect=ImportError("No module named 'av'")):
+            assert FFmpegBackend.is_available() is False
 
 
 def test_ffmpeg_decode_returns_tensors():

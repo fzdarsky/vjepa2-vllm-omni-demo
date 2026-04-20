@@ -1,5 +1,4 @@
 # vllm_jepa/backends/ffmpeg.py
-import shutil
 import asyncio
 from typing import Optional
 import torch
@@ -12,7 +11,11 @@ class FFmpegBackend(DecodeBackend):
 
     @classmethod
     def is_available(cls) -> bool:
-        return shutil.which("ffmpeg") is not None
+        try:
+            import av
+            return True
+        except ImportError:
+            return False
 
     async def decode_async(self, source: str, num_frames: Optional[int] = None) -> list[torch.Tensor]:
         return await asyncio.to_thread(self._decode_impl, source, num_frames)
