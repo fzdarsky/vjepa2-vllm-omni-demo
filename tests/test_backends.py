@@ -41,3 +41,22 @@ def test_ffmpeg_decode_returns_tensors():
         assert len(frames) == 16
         assert all(isinstance(f, torch.Tensor) for f in frames)
         assert frames[0].shape == (3, 224, 224)
+
+
+# Backend registry tests
+from vllm_jepa.backends import get_backend, list_backends
+
+
+def test_list_backends():
+    backends = list_backends()
+    assert "ffmpeg" in backends
+    assert "nvdec" in backends
+    assert "vaapi" in backends
+
+
+def test_get_backend_ffmpeg():
+    with patch("vllm_jepa.backends.NVDECBackend.is_available", return_value=False):
+        with patch("vllm_jepa.backends.VAAPIBackend.is_available", return_value=False):
+            with patch("vllm_jepa.backends.FFmpegBackend.is_available", return_value=True):
+                backend = get_backend()
+                assert backend.__class__.__name__ == "FFmpegBackend"
