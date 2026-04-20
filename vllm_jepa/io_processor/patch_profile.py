@@ -10,7 +10,7 @@ class PatchProfile:
 
     @classmethod
     def vjepa(cls) -> "PatchProfile":
-        return cls(name="vjepa", temporal_size=16, spatial_size=(16, 16))
+        return cls(name="vjepa", temporal_size=2, spatial_size=(16, 16))
 
     @classmethod
     def clip(cls) -> "PatchProfile":

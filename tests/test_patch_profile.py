@@ -4,7 +4,7 @@ from vllm_jepa.io_processor.patch_profile import PatchProfile
 
 def test_vjepa_profile():
     profile = PatchProfile.vjepa()
-    assert profile.temporal_size == 16
+    assert profile.temporal_size == 2
     assert profile.spatial_size == (16, 16)
     assert profile.name == "vjepa"
 
