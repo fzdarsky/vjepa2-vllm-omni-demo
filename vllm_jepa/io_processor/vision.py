@@ -21,9 +21,18 @@ class VisionIOProcessor:
             self._buffers[request_id] = FrameBuffer()
         return self._buffers[request_id]
 
+    def cleanup_request(self, request_id: str) -> None:
+        """Remove buffer for completed request."""
+        self._buffers.pop(request_id, None)
+
     def _patchify(self, frames: torch.Tensor, profile: PatchProfile) -> torch.Tensor:
         T, C, H, W = frames.shape
         t, (h, w) = profile.temporal_size, profile.spatial_size
+        if T % t != 0 or H % h != 0 or W % w != 0:
+            raise ValueError(
+                f"Frame dimensions (T={T}, H={H}, W={W}) must be divisible by "
+                f"patch sizes (t={t}, h={h}, w={w})"
+            )
         num_t, num_h, num_w = T // t, H // h, W // w
         patches = frames.view(num_t, t, C, num_h, h, num_w, w)
         patches = patches.permute(0, 3, 5, 2, 1, 4, 6)
