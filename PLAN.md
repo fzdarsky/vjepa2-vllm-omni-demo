@@ -1,9 +1,9 @@
 # JEPA Integration into vLLM-Omni: Goals & Scope
 
-> **Status:** Subgoal 3 Complete — Design Spec Ready
+> **Status:** Subgoal 4 Complete — Implementation Ready for Benchmarking
 > **Created:** 2026-04-16
 > **Updated:** 2026-04-20
-> **Next:** Subgoal 4 - Implementation (Steps 3+4 of Phase A)
+> **Next:** Subgoal 5 - Benchmarking (Step 6 of Phase A)
 
 ---
 
@@ -197,7 +197,7 @@ This ensures the entire decode → preprocess → encode pipeline stays on-devic
 2. ✓ Visualization of architecture (see `docs/diagrams/`)
 3. ✓ Multi-stage pipeline design (see `docs/superpowers/specs/2026-04-20-vjepa-pipeline-design.md`)
 4. ✓ Vision IOProcessor design (integrated with Step 3)
-5. Implementation of Steps 3+4 (encoder → predictor with action stub)
+5. ✓ Implementation of Steps 3+4 (encoder → predictor with action stub)
 6. Benchmarking vs vjepa2-demo (target: L_comp < 120ms)
 
 ### Phase B: Expand Inference
@@ -264,3 +264,41 @@ Key findings from visualization:
 - **Vision IOProcessor** is shared infrastructure (serves V-JEPA and CLIP/SigLIP)
 - **Pluggable decode backends** enable GPU acceleration (NVDEC, VA-API) with CPU fallback
 - **Tubelets** terminology better reflects spatio-temporal patches (B, N, C, H, W)
+
+---
+
+## 11. Implementation Summary (Subgoal 4 ✓)
+
+### vllm_jepa Plugin (Main Repo)
+
+| Component | Path | Status |
+| --------- | ---- | ------ |
+| Plugin scaffolding | `vllm_jepa/` | ✓ Complete |
+| PatchProfile | `vllm_jepa/io_processor/patch_profile.py` | ✓ Complete |
+| FrameBuffer | `vllm_jepa/io_processor/frame_buffer.py` | ✓ Complete |
+| DecodeBackend + FFmpeg | `vllm_jepa/backends/` | ✓ Complete |
+| Backend Registry | `vllm_jepa/backends/__init__.py` | ✓ Complete |
+| VisionIOProcessor | `vllm_jepa/io_processor/vision.py` | ✓ Complete |
+| Integration Tests | `tests/test_integration.py` | ✓ 24 tests passing |
+
+### vllm-omni Extensions (feature/jepa-stages branch)
+
+| Component | Path | Status |
+| --------- | ---- | ------ |
+| Stage Types | `vllm_omni/config/stage_config.py` | ✓ JEPA_ENCODER, JEPA_PREDICTOR |
+| V-JEPA Models | `vllm_omni/model_executor/models/vjepa/` | ✓ Encoder, Predictor, pipeline.yaml |
+| async_chunk Processor | `vllm_omni/model_executor/stage_input_processors/vjepa.py` | ✓ Complete |
+
+### Key Implementation Details
+
+- **Profile-aware patching**: V-JEPA tubelets (t=2, h=w=16) vs CLIP patches (t=1, h=w=14)
+- **Pluggable backends**: FFmpegBackend working, NVDEC/VA-API stubs ready
+- **Per-request buffering**: FrameBuffer with stride=8 overlap for streaming
+- **Zero-copy ready**: DMA-BUF abstraction designed, CPU fallback implemented
+
+### Next Steps
+
+1. Run benchmarks on g6.xlarge to measure L_comp
+2. Implement NVDEC backend for GPU decode
+3. Integrate actual V-JEPA 2 ViT weights
+4. Add Flash Attention optimization
