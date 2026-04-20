@@ -1,9 +1,9 @@
 # JEPA Integration into vLLM-Omni: Goals & Scope
 
-> **Status:** Subgoal 2 Complete — Architecture Visualized
+> **Status:** Subgoal 3 Complete — Design Spec Ready
 > **Created:** 2026-04-16
 > **Updated:** 2026-04-20
-> **Next:** Subgoal 3 - Implementation
+> **Next:** Subgoal 4 - Implementation (Steps 3+4 of Phase A)
 
 ---
 
@@ -195,9 +195,10 @@ This ensures the entire decode → preprocess → encode pipeline stays on-devic
 
 1. ✓ Goals & Scope Review
 2. ✓ Visualization of architecture (see `docs/diagrams/`)
-3. Multi-stage pipeline design (encoder → predictor with action stub)
-4. Vision IOProcessor implementation (pluggable decode backends)
-5. Benchmarking vs vjepa2-demo (target: L_comp < 120ms)
+3. ✓ Multi-stage pipeline design (see `docs/superpowers/specs/2026-04-20-vjepa-pipeline-design.md`)
+4. ✓ Vision IOProcessor design (integrated with Step 3)
+5. Implementation of Steps 3+4 (encoder → predictor with action stub)
+6. Benchmarking vs vjepa2-demo (target: L_comp < 120ms)
 
 ### Phase B: Expand Inference
 
