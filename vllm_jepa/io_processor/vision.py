@@ -11,9 +11,15 @@ from vllm_jepa.io_types import VideoInput
 class VisionIOProcessor:
     """Shared Vision IOProcessor with profile-aware patching."""
 
-    def __init__(self, patch_profile: Optional[PatchProfile] = None, backend_name: Optional[str] = None):
+    def __init__(
+        self,
+        patch_profile: Optional[PatchProfile] = None,
+        backend_name: Optional[str] = None,
+        target_size: tuple[int, int] = (256, 256),
+    ):
         self.patch_profile = patch_profile or PatchProfile.vjepa()
         self.backend = get_backend(backend_name)
+        self.target_size = target_size
         self._buffers: dict[str, FrameBuffer] = {}
 
     def _get_buffer(self, request_id: str) -> FrameBuffer:
@@ -51,6 +57,17 @@ class VisionIOProcessor:
             return []
 
         clip = buffer.consume()
+
+        # Resize if needed
+        _, _, H, W = clip.shape
+        if (H, W) != self.target_size:
+            clip = torch.nn.functional.interpolate(
+                clip,
+                size=self.target_size,
+                mode="bilinear",
+                align_corners=False,
+            )
+
         tubelets = self._patchify(clip, profile)
 
         return [{"prompt_token_ids": [1], "multi_modal_data": {"image": {"tubelets": tubelets, "profile": profile.name}}}]

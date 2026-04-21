@@ -16,7 +16,7 @@ def test_full_pipeline_shapes():
         backend.decode_sync.return_value = [torch.randn(3, 224, 224) for _ in range(16)]
         mock.return_value = backend
 
-        processor = VisionIOProcessor()
+        processor = VisionIOProcessor(target_size=(224, 224))
         result = processor.pre_process(VideoInput("test.mp4", "path"), "req-1")
 
         tubelets = result[0]["multi_modal_data"]["image"]["tubelets"]
@@ -34,7 +34,7 @@ def test_tubelet_count():
         backend.decode_sync.return_value = [torch.randn(3, 224, 224) for _ in range(16)]
         mock.return_value = backend
 
-        processor = VisionIOProcessor()
+        processor = VisionIOProcessor(target_size=(224, 224))
         result = processor.pre_process(VideoInput("test.mp4", "path"), "req-1")
 
         tubelets = result[0]["multi_modal_data"]["image"]["tubelets"]
@@ -50,7 +50,7 @@ def test_clip_profile_shapes():
         backend.decode_sync.return_value = [torch.randn(3, 224, 224) for _ in range(16)]
         mock.return_value = backend
 
-        processor = VisionIOProcessor(patch_profile=PatchProfile.clip())
+        processor = VisionIOProcessor(patch_profile=PatchProfile.clip(), target_size=(224, 224))
         result = processor.pre_process(VideoInput("test.mp4", "path"), "req-1")
 
         tubelets = result[0]["multi_modal_data"]["image"]["tubelets"]
@@ -68,7 +68,7 @@ def test_profile_hint_override():
         backend.decode_sync.return_value = [torch.randn(3, 224, 224) for _ in range(16)]
         mock.return_value = backend
 
-        processor = VisionIOProcessor()  # Default is vjepa
+        processor = VisionIOProcessor(target_size=(224, 224))  # Default profile is vjepa
         result = processor.pre_process(
             VideoInput("test.mp4", "path"), "req-1", profile_hint="clip"
         )
