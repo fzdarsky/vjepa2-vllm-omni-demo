@@ -6,10 +6,10 @@ to prevent binary misalignment between Gateway and VisionIOProcessor.
 
 Usage:
     from vllm_jepa.ingest.core import (
-        MVMHeader,
+        BICHeader,
         parse_bic_frame,
         encode_bic_frame,
-        MVM_VERSION,
+        BIC_VERSION,
     )
 
 Zero-dependency: This module only uses Python stdlib.
@@ -22,19 +22,19 @@ from .parser import (
     peek_header_length,
 )
 from .schema import (
-    MVM_STABLE_KEYS,
-    MVM_VERSION,
+    BIC_STABLE_KEYS,
+    BIC_VERSION,
+    BICHeader,
     ControlCommand,
     Modality,
-    MVMHeader,
     PacketType,
 )
 
 __all__ = [
     # Schema
-    "MVMHeader",
-    "MVM_VERSION",
-    "MVM_STABLE_KEYS",
+    "BICHeader",
+    "BIC_VERSION",
+    "BIC_STABLE_KEYS",
     "PacketType",
     "Modality",
     "ControlCommand",

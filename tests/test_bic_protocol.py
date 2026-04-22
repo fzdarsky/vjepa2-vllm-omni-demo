@@ -5,9 +5,9 @@ import pytest
 
 from vllm_jepa.ingest.core import (
     BICParseError,
-    MVM_STABLE_KEYS,
-    MVM_VERSION,
-    MVMHeader,
+    BIC_STABLE_KEYS,
+    BIC_VERSION,
+    BICHeader,
     encode_bic_frame,
     min_frame_size,
     parse_bic_frame,
@@ -15,12 +15,12 @@ from vllm_jepa.ingest.core import (
 )
 
 
-class TestMVMHeader:
-    """Tests for MVMHeader dataclass."""
+class TestBICHeader:
+    """Tests for BICHeader dataclass."""
 
     def test_create_minimal_header(self):
         """Test creating header with only required fields."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test-session-123",
             seq=0,
             timestamp_us=1713700000000,
@@ -34,7 +34,7 @@ class TestMVMHeader:
 
     def test_create_full_header(self):
         """Test creating header with all fields."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test-session-123",
             seq=42,
             timestamp_us=1713700000000,
@@ -51,7 +51,7 @@ class TestMVMHeader:
 
     def test_control_header(self):
         """Test creating control packet header."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test-session-123",
             seq=100,
             timestamp_us=1713700050000,
@@ -66,7 +66,7 @@ class TestMVMHeader:
 
     def test_header_immutability(self):
         """Test that headers are immutable (frozen=True)."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -77,7 +77,7 @@ class TestMVMHeader:
 
     def test_to_dict_excludes_none(self):
         """Test that to_dict excludes None values."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -96,7 +96,7 @@ class TestMVMHeader:
             "type": "video",
             "unknown_field": "ignored",  # Should be ignored
         }
-        header = MVMHeader.from_dict(data)
+        header = BICHeader.from_dict(data)
         assert header.seq == 42
         assert not hasattr(header, "unknown_field")
 
@@ -106,7 +106,7 @@ class TestBICParser:
 
     def test_round_trip_minimal(self):
         """Test encode/decode round-trip with minimal header."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test-session",
             seq=0,
             timestamp_us=1713700000000,
@@ -125,7 +125,7 @@ class TestBICParser:
 
     def test_round_trip_full_header(self):
         """Test encode/decode round-trip with all fields."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="550e8400-e29b-41d4-a716-446655440000",
             seq=42,
             timestamp_us=1713700000000,
@@ -149,7 +149,7 @@ class TestBICParser:
 
     def test_round_trip_control_packet(self):
         """Test encode/decode round-trip for control packet."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=100,
             timestamp_us=1713700050000,
@@ -170,7 +170,7 @@ class TestBICParser:
 
     def test_zero_copy_payload(self):
         """Test that payload is returned as memoryview (zero-copy)."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -188,7 +188,7 @@ class TestBICParser:
 
     def test_parse_from_memoryview(self):
         """Test parsing from memoryview input."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -205,7 +205,7 @@ class TestBICParser:
 
     def test_empty_payload(self):
         """Test handling of empty payload."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -220,7 +220,7 @@ class TestBICParser:
 
     def test_large_payload(self):
         """Test handling of large payload (1MB)."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -275,7 +275,7 @@ class TestBICHelpers:
 
     def test_peek_header_length(self):
         """Test peeking at header length."""
-        header = MVMHeader(
+        header = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=0,
@@ -297,18 +297,18 @@ class TestBICHelpers:
         assert min_frame_size(100) == 104  # 4 + 100
 
 
-class TestMVMVersion:
+class TestBICVersion:
     """Tests for version and stable keys."""
 
     def test_version_exists(self):
-        """Test that MVM_VERSION is defined."""
-        assert MVM_VERSION == 1
+        """Test that BIC_VERSION is defined."""
+        assert BIC_VERSION == 1
 
     def test_stable_keys_frozen(self):
         """Test that stable keys set is frozen."""
-        assert isinstance(MVM_STABLE_KEYS, frozenset)
-        assert "session_id" in MVM_STABLE_KEYS
-        assert "timestamp_us" in MVM_STABLE_KEYS
+        assert isinstance(BIC_STABLE_KEYS, frozenset)
+        assert "session_id" in BIC_STABLE_KEYS
+        assert "timestamp_us" in BIC_STABLE_KEYS
 
 
 class TestTimestampResolution:
@@ -317,13 +317,13 @@ class TestTimestampResolution:
     def test_microsecond_precision(self):
         """Test that microsecond timestamps are preserved."""
         # 1kHz telemetry = 1000us apart
-        header1 = MVMHeader(
+        header1 = BICHeader(
             session_id="test",
             seq=0,
             timestamp_us=1713700000000,
             type="video",
         )
-        header2 = MVMHeader(
+        header2 = BICHeader(
             session_id="test",
             seq=1,
             timestamp_us=1713700001000,  # 1ms later
@@ -344,7 +344,7 @@ class TestTimestampResolution:
         timestamps = [1713700000000 + i * 500 for i in range(100)]  # 2kHz
 
         for i, ts in enumerate(timestamps):
-            header = MVMHeader(
+            header = BICHeader(
                 session_id="test",
                 seq=i,
                 timestamp_us=ts,

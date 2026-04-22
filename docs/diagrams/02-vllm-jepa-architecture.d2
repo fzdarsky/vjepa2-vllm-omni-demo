@@ -40,18 +40,56 @@ ioprocessor: "IOProcessor\n(optional)" {
 }
 
 # ============================================================================
-# V-JEPA IOPROCESSOR (Video preprocessing)
+# INGEST GATEWAY (Protocol termination + BIC framing)
+# ============================================================================
+
+ingest_gateway: "Ingest Gateway" {
+  class: vjepa-container
+
+  transports: "Transports\n(/v1/omni/streams)" {
+    class: container
+
+    websocket: "WebSocket" { class: vjepa-block }
+    moq: "MoQ\n(future)" { class: future-block }
+    rtsp: "RTSP\n(future)" { class: future-block }
+    srt: "SRT\n(future)" { class: future-block }
+  }
+
+  bic_encoder: "BIC Framing\n(bitstream +\nmetadata)" { class: vjepa-block; width: 140 }
+
+  transports.websocket -> bic_encoder
+  transports.moq -> bic_encoder
+  transports.rtsp -> bic_encoder
+  transports.srt -> bic_encoder
+}
+
+# ============================================================================
+# IPC BOUNDARY (Gateway <-> VisionIOProcessor)
+# ============================================================================
+
+ipc_boundary: "IPC Boundary\n(UDS, potentially FD handoff)" {
+  class: omni-connector
+  style.stroke-width: 3
+}
+
+# ============================================================================
+# V-JEPA VISION IOPROCESSOR (Video preprocessing)
 # ============================================================================
 
 vision_ioprocessor: "Vision IOProcessor" {
   class: vjepa-container
   style.stroke-dash: 0
 
+  bic_parser: "BIC Parser\n(ingest.core)" { class: vjepa-block }
   video_decode: "Decode\n(NVDEC, VA-API, FFmpeg)" { class: vjepa-block; width: 180 }
+  sensor_stacker: "SensorStacker\n(stereo fusion)" { class: vjepa-block }
   frame_buffer: "FrameBuffer\n(N frames, stride=S)" { class: vjepa-block; width: 180 }
   patchify_normalize: "Patchify\n& Normalize" { class: vjepa-block }
 
-  video_decode -> frame_buffer -> patchify_normalize
+  bic_parser -> video_decode
+  video_decode -> sensor_stacker
+  sensor_stacker -> frame_buffer
+  frame_buffer -> patchify_normalize
 }
 
 # ============================================================================
@@ -175,7 +213,7 @@ connector: "OmniConnector\n+ StageInputProcessor\n(async_chunk)" {
 # STAGE 1: V-JEPA PREDICTOR (Alternative decoder for video understanding)
 # ============================================================================
 
-stage1_vjepa: "Stage 1: V-JEPA Predictor" {
+stage1_vjepa: "Layer C / Stage 1: V-JEPA Predictor" {
   class: omni-stage
 
   action_encoder: "Action Encoder\n(future)" { class: future-block }
@@ -332,10 +370,39 @@ connector -> stage1: "stage_input" {
 # V-JEPA DATA FLOW (orange - new extension)
 # ============================================================================
 
-# Video to Visio IOProcessor
-inputs.video_in -> vision_ioprocessor: "video\nstream" {
+# Video to Ingest Gateway
+inputs.video_in -> ingest_gateway: "video\nstream" {
   style.stroke: "#ea580c"
   style.stroke-width: 2
+}
+
+# Action to Ingest Gateway (in-band with video or separate packets) - future
+inputs.action_in -> ingest_gateway: "action\npackets" {
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
+}
+
+# Ingest Gateway to IPC Boundary
+ingest_gateway.bic_encoder -> ipc_boundary: "BIC\nframes" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# IPC Boundary to Vision IOProcessor
+ipc_boundary -> vision_ioprocessor.bic_parser: "BIC\nframes" {
+  style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# Control packets (backpressure) - upstream
+vision_ioprocessor -> ipc_boundary: "control\npackets" {
+  style.stroke: "#ea580c"
+  style.stroke-dash: 4
+}
+
+ipc_boundary -> ingest_gateway: "rate_limit" {
+  style.stroke: "#ea580c"
+  style.stroke-dash: 4
 }
 
 # Vision IOProcessor to CLIP/SigLIP encoder (optional)
@@ -357,14 +424,14 @@ stage0_vjepa -> connector: "context\nlatents" {
   style.stroke-width: 2
 }
 
-# Connector to V-JEPA Predictor
-connector -> stage1_vjepa: "latents" {
+# Connector to V-JEPA Predictor (latents = source 0)
+connector -> stage1_vjepa.predictor: "latents\n(source 0)" {
   style.stroke: "#ea580c"
   style.stroke-width: 2
 }
 
-# Action input to V-JEPA Predictor (future)
-inputs.action_in -> stage1_vjepa.action_encoder: "action\ninput" {
+# Action flows from connector to V-JEPA Predictor (in-band via multi_modal_data) - future
+connector -> stage1_vjepa.action_encoder: "action\n(source -1)" {
   style.stroke: "#9333ea"
   style.stroke-dash: 5
 }
@@ -416,6 +483,8 @@ legend: {
   l1: "vLLM Core" { class: legend-vllm }
   l2: "vLLM-Omni" { class: legend-omni }
   l3: "V-JEPA (new)" { class: legend-vjepa }
-  l4: "Future (JEPA-AC)" { class: legend-future }
+  l4: "Future" { class: legend-future }
   l5: "Modality" { class: legend-modality }
+  l6: "─► Data flow" { style.font-size: 12 }
+  l7: "- -► Control/Backpressure" { style.font-size: 12 }
 }

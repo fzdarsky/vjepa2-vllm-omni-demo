@@ -15,7 +15,7 @@ import json
 import struct
 from typing import TYPE_CHECKING
 
-from .schema import MVMHeader
+from .schema import BICHeader
 
 if TYPE_CHECKING:
     from typing import Union
@@ -35,14 +35,14 @@ class BICParseError(ValueError):
 
 def parse_bic_frame(
     data: bytes | memoryview,
-) -> tuple[MVMHeader, memoryview]:
+) -> tuple[BICHeader, memoryview]:
     """Parse a BIC frame into header and zero-copy payload view.
 
     Args:
         data: Raw bytes or memoryview containing the BIC frame
 
     Returns:
-        Tuple of (MVMHeader, payload_memoryview)
+        Tuple of (BICHeader, payload_memoryview)
 
     Raises:
         BICParseError: If frame is malformed or missing required fields
@@ -79,9 +79,9 @@ def parse_bic_frame(
     if missing:
         raise BICParseError(f"Missing required fields: {missing}")
 
-    # Create MVMHeader from dict
+    # Create BICHeader from dict
     try:
-        header = MVMHeader.from_dict(header_dict)
+        header = BICHeader.from_dict(header_dict)
     except TypeError as e:
         raise BICParseError(f"Invalid header structure: {e}") from e
 
@@ -95,11 +95,11 @@ def parse_bic_frame(
     return header, payload
 
 
-def encode_bic_frame(header: MVMHeader, payload: bytes | memoryview) -> bytes:
-    """Encode an MVMHeader and payload into a BIC frame.
+def encode_bic_frame(header: BICHeader, payload: bytes | memoryview) -> bytes:
+    """Encode an BICHeader and payload into a BIC frame.
 
     Args:
-        header: MVMHeader containing metadata
+        header: BICHeader containing metadata
         payload: Binary payload data
 
     Returns:

@@ -1,5 +1,5 @@
 # vllm_jepa/ingest/core/schema.py
-"""Minimum Viable Metadata (MVM) schema for Bitstream Ingest Contract.
+"""Bitstream Ingest Contract (BIC) schema definitions.
 
 This module defines the stable API contract for BIC frame metadata.
 Both the Ingest Gateway and VisionIOProcessor MUST import from here
@@ -13,10 +13,10 @@ from dataclasses import dataclass, fields
 from typing import Literal
 
 # Schema version - bump this when breaking changes are made
-MVM_VERSION = 1
+BIC_VERSION = 1
 
 # Stable API keys - frozen, MUST NOT change without version bump
-MVM_STABLE_KEYS = frozenset({
+BIC_STABLE_KEYS = frozenset({
     "session_id",
     "seq",
     "timestamp_us",
@@ -33,8 +33,8 @@ ControlCommand = Literal["rate_limit", "pause", "resume", "ack"]
 
 
 @dataclass(frozen=True, slots=True)
-class MVMHeader:
-    """Minimum Viable Metadata header (immutable).
+class BICHeader:
+    """BIC frame header (immutable).
 
     Required fields:
         session_id: UUID string for session lifecycle
@@ -82,7 +82,7 @@ class MVMHeader:
         return {f.name: getattr(self, f.name) for f in fields(self) if getattr(self, f.name) is not None}
 
     @classmethod
-    def from_dict(cls, data: dict) -> MVMHeader:
+    def from_dict(cls, data: dict) -> BICHeader:
         """Create from dict, filtering to known fields only."""
         known_fields = cls.__dataclass_fields__.keys()
         filtered = {k: v for k, v in data.items() if k in known_fields}
