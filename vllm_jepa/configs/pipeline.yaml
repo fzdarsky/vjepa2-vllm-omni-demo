@@ -1,0 +1,133 @@
+# vllm_jepa/configs/pipeline.yaml
+# V-JEPA Multi-Stage Pipeline Configuration
+#
+# Stage Graph:
+#   Stage 0 (jepa_encoder): ViT encoder → latents
+#   Stage 1 (jepa_predictor): Action conditioning → predictions
+#
+# Data Flow:
+#   VisionIOProcessor → tubelets → Stage 0 → latents → Stage 1 → predictions
+
+# Pipeline metadata
+pipeline:
+  name: vjepa-inference
+  version: "1.0"
+  description: "V-JEPA 2 inference pipeline for video understanding"
+
+# Connector configuration (inter-stage communication)
+connectors:
+  shm_connector:
+    name: SharedMemoryConnector
+    extra:
+      shm_threshold_bytes: 131072  # 128KB threshold for SHM vs socket
+      codec_streaming: true
+      connector_get_sleep_s: 0.001  # 1ms polling
+      connector_get_max_wait: 500   # 500ms max wait
+
+# Stage definitions
+stages:
+  # Stage 0: V-JEPA Encoder
+  - stage_id: 0
+    stage_type: jepa_encoder
+    model_stage: encoder
+
+    engine_args:
+      model_arch: VJepaEncoder
+      skip_tokenizer_init: true
+      engine_output_type: latent
+      trust_remote_code: true
+
+      # Model configuration
+      model_config:
+        embed_dim: 1024
+        num_heads: 16
+        num_layers: 24
+        patch_size: [2, 16, 16]
+        in_channels: 3
+        num_frames: 16
+        image_size: [256, 256]
+        use_flash_attention: true
+
+    # Output to Stage 1
+    output_connectors:
+      to_stage_1: shm_connector
+
+  # Stage 1: V-JEPA Predictor
+  - stage_id: 1
+    stage_type: jepa_predictor
+    model_stage: predictor
+
+    # Input sources:
+    # - 0: latents from encoder (Stage 0)
+    # - -1: action tensor from request (external)
+    input_sources: [0, -1]
+
+    engine_args:
+      model_arch: VJepaPredictor
+      skip_tokenizer_init: true
+      engine_output_type: prediction
+      trust_remote_code: true
+
+      # Model configuration
+      model_config:
+        embed_dim: 1024
+        num_heads: 16
+        num_layers: 6
+        action_dim: 7
+        action_embed_dim: 256
+        num_classes: 400  # Kinetics-400
+        pooler_type: attention
+
+    # Input from Stage 0
+    input_connectors:
+      from_stage_0: shm_connector
+
+    # Mark as final output
+    final_output: true
+    final_output_type: prediction
+
+# IO Processor configuration
+io_processor:
+  plugin: vllm_jepa.io_processor
+  class: VisionIOProcessor
+
+  config:
+    patch_profile: vjepa
+    target_size: [256, 256]
+    num_frames: 16
+    stride: 8
+
+    # Sensor stacking for stereo (optional)
+    stack_sensors: null  # Set to ["cam_left", "cam_right"] for stereo
+
+    # Backend selection (auto-detect by default)
+    backend: null  # nvdec, vaapi, ffmpeg, or null for auto
+
+# Inference settings
+inference:
+  # Batch settings
+  max_batch_size: 8
+  batch_timeout_ms: 50
+
+  # Latency targets (for monitoring)
+  target_latency_ms: 120
+
+  # Action conditioning
+  default_action_dim: 7
+  use_zero_action: true  # Use zeros when no action provided
+
+# Observability
+observability:
+  # JWMSP span instrumentation
+  enable_tracing: true
+  otlp_endpoint: null  # Set to enable OTLP export
+
+  # Span names (JWMSP-compatible)
+  spans:
+    - input_receive
+    - input_decode
+    - input_preprocess
+    - jepa_encode
+    - jepa_predict
+    - jepa_pool
+    - output_postprocess
