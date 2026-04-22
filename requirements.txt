@@ -1,0 +1,16 @@
+# Core dependencies
+numpy>=1.24.0
+torch>=2.0.0
+
+# Async/networking
+websockets>=12.0
+aiofiles>=23.0.0
+
+# Testing
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+
+# Tracing (optional, graceful fallback if missing)
+opentelemetry-api>=1.20.0
+opentelemetry-sdk>=1.20.0
+opentelemetry-exporter-otlp>=1.20.0

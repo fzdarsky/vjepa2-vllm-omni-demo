@@ -37,6 +37,24 @@ Hybrid: Stage Graph (orchestration) + Vision IOProcessor (preprocessing)
 
 L_comp < 120ms on g6.xlarge (baseline: 188ms from vjepa2-demo)
 
+## Development Environment
+
+**Setup:**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+**Running tests:**
+
+```bash
+pytest tests/ -v
+```
+
+**Note:** `pytest.ini` is pre-configured with `asyncio_mode = auto`.
+
 ## Key References
 
 - `PLAN.md` — Full scope document with roadmap
