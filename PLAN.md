@@ -1,9 +1,9 @@
 # JEPA Integration into vLLM-Omni: Goals & Scope
 
-> **Status:** Subgoal 4 Complete — Implementation Ready for Benchmarking
+> **Status:** Subgoal 5 Complete — Benchmarking Done, HuggingFace Model Selected
 > **Created:** 2026-04-16
-> **Updated:** 2026-04-20
-> **Next:** Subgoal 5 - Benchmarking (Step 6 of Phase A)
+> **Updated:** 2026-04-24
+> **Next:** Phase B - vLLM-Omni Integration with HuggingFace V-JEPA2
 
 ---
 
@@ -59,24 +59,30 @@ By centering on vLLM-Omni, we ensure world models and LLMs share a single memory
 
 **Secondary**: Profile on production-class hardware (A100/H100) for deployment targets
 
-### Baseline Breakdown (vjepa2-demo on g6.xlarge)
+### Baseline Breakdown (HuggingFace V-JEPA2 on M4 Pro/MPS)
+
+See `docs/benchmark-results-2026-04-24.md` for full investigation.
 
 | Stage | Time (ms) | % of L_comp | Optimization Path |
 | ----- | --------- | ----------- | ----------------- |
-| input_receive | 0.6 | 0.3% | — |
-| input_open | 3.1 | 1.6% | — |
-| input_decode | 10.2 | 5.4% | Pipelined in async_chunk |
-| **input_preprocess** | 34.8 | 18.5% | IOProcessor on GPU, pipelined |
-| **jepa_encode** | 123.2 | 65.7% | Flash Attention 3/4, CUDA graphs |
-| jepa_pool | 15.4 | 8.2% | Fuse with predictor stage |
-| output_postprocess | 0.2 | 0.1% | — |
-| **Total L_comp** | 187.6 | 100% | Target: <120ms |
+| input_decode | 16.6 | 2.6% | NVDEC GPU decode |
+| input_preprocess | 3.3 | 0.5% | Already fast |
+| **model_forward** | 558 | 87.2% | Flash Attention on CUDA |
+| output_postprocess | 0.003 | ~0% | — |
+| **Total L_comp** | 640 | 100% | Target: <400ms on L4 |
 
-### Expected Gains
+**Note:** g6.xlarge (L4 GPU) numbers from vjepa2-demo were 188ms but measured on different hardware. M4 Pro/MPS baseline is 640ms. Primary optimization target is CUDA with Flash Attention.
 
-- **jepa_encode** (123ms → ~60-85ms): Flash Attention historically gives 30-50% reduction on ViT-style attention
-- **input_preprocess** (35ms → ~10-15ms): GPU-based preprocessing, pipelined with async_chunk
-- **jepa_pool**: Fused into predictor stage, eliminating handoff
+### Key Finding: Use HuggingFace Model Directly
+
+Investigation revealed our custom encoder used `nn.MultiheadAttention` (3x slower than SDPA). Rather than reimplement, we'll wrap HuggingFace's optimized model:
+
+```python
+from transformers import AutoModelForVideoClassification
+model = AutoModelForVideoClassification.from_pretrained("facebook/vjepa2-vitl-fpc16-256-ssv2")
+```
+
+**Rationale:** PoC goal is platform integration, not encoder reimplementation.
 
 ---
 
@@ -191,14 +197,17 @@ This ensures the entire decode → preprocess → encode pipeline stays on-devic
 
 ## 7. Phased Roadmap
 
-### Phase A: Inference PoC (Current)
+### Phase A: Inference PoC (Complete)
 
 1. ✓ Goals & Scope Review
 2. ✓ Visualization of architecture (see `docs/diagrams/`)
 3. ✓ Multi-stage pipeline design (see `docs/superpowers/specs/2026-04-20-vjepa-pipeline-design.md`)
 4. ✓ Vision IOProcessor design (integrated with Step 3)
 5. ✓ Implementation of Steps 3+4 (encoder → predictor with action stub)
-6. Benchmarking vs vjepa2-demo (target: L_comp < 120ms)
+6. ✓ Benchmarking vs vjepa2-demo (see `docs/benchmark-results-2026-04-24.md`)
+   - Discovered GPU sync bug in timing code
+   - Custom encoder 2.7x slower than HuggingFace (nn.MHA vs SDPA)
+   - **Decision:** Use HuggingFace model directly for vLLM-Omni integration
 
 ### Phase B: Expand Inference
 
@@ -296,9 +305,10 @@ Key findings from visualization:
 - **Per-request buffering**: FrameBuffer with stride=8 overlap for streaming
 - **Zero-copy ready**: DMA-BUF abstraction designed, CPU fallback implemented
 
-### Next Steps
+### Next Steps (Phase B)
 
-1. Run benchmarks on g6.xlarge to measure L_comp
-2. Implement NVDEC backend for GPU decode
-3. Integrate actual V-JEPA 2 ViT weights
-4. Add Flash Attention optimization
+1. ✓ ~~Run benchmarks~~ — Complete (see `docs/benchmark-results-2026-04-24.md`)
+2. Wrap HuggingFace V-JEPA2 model for vLLM-Omni Stage Graph
+3. Implement GStreamer-based VisionIOProcessor (per plan in `.claude/plans/`)
+4. Implement NVDEC backend for GPU decode
+5. Benchmark on g6.xlarge (L4 GPU) with Flash Attention

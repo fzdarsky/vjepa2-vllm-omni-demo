@@ -233,11 +233,24 @@ class _NoOpSpan:
         pass
 
 
+def _sync_gpu() -> None:
+    """Synchronize GPU for accurate timing."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            torch.mps.synchronize()
+    except ImportError:
+        pass
+
+
 @contextmanager
 def jwmsp_span(
     name: str,
     attributes: dict[str, Any] | None = None,
     metrics: JWMSPMetrics | None = None,
+    sync_gpu: bool = True,
 ) -> Generator[Any, None, None]:
     """Context manager for JWMSP-instrumented spans.
 
@@ -245,6 +258,8 @@ def jwmsp_span(
         name: Span name (should be one of JWMSP_SPANS).
         attributes: Optional span attributes.
         metrics: Optional JWMSPMetrics to record timing.
+        sync_gpu: If True, synchronize GPU before recording end time.
+                  Required for accurate timing of GPU operations.
 
     Yields:
         Span object (OpenTelemetry span or no-op).
@@ -254,6 +269,10 @@ def jwmsp_span(
             latents = encoder(tubelets)
             span.set_attribute("num_patches", latents.shape[1])
     """
+    # Sync GPU before starting to ensure clean state
+    if sync_gpu:
+        _sync_gpu()
+
     start_time = time.perf_counter_ns()
 
     if _tracing_enabled and _tracer is not None:
@@ -264,6 +283,9 @@ def jwmsp_span(
             try:
                 yield span
             finally:
+                # Sync GPU before recording end time
+                if sync_gpu:
+                    _sync_gpu()
                 end_time = time.perf_counter_ns()
                 if metrics is not None:
                     metrics.spans.append(SpanTiming(
@@ -278,6 +300,9 @@ def jwmsp_span(
         try:
             yield span
         finally:
+            # Sync GPU before recording end time
+            if sync_gpu:
+                _sync_gpu()
             end_time = time.perf_counter_ns()
             if metrics is not None:
                 metrics.spans.append(SpanTiming(
