@@ -4,15 +4,28 @@
 This module implements the VJepaPredictor for Stage 1 of the V-JEPA pipeline.
 It takes latents from the encoder and action tensor to produce predictions.
 
+Architecture (per the GStreamer design):
+    Stage 0 → SharedMemoryConnector → Stage 1 (this module)
+                                       ├── Action injection (from ActionBuffer, NTP-synced)
+                                       ├── Predictor transformer
+                                       ├── AttentionPooler
+                                       └── ClassificationHead
+
 Key design decisions:
 - IsAttentionFree: Bypasses KV-cache scheduling
-- Action conditioning: Injects action tensor for world model prediction
+- Action conditioning: Injects NTP-synchronized action tensor for world model prediction
 - Pooling: AttentionPooler for global representation
 - Classification head: For action recognition (Kinetics-400, SSv2)
 
 Input sources (per pipeline config):
-- Source 0: Context latents from encoder
+- Source 0: Context latents from encoder (via SharedMemoryConnector)
 - Source -1: Action tensor from request (zeros for PoC)
+              In production, this comes from ActionBuffer with NTP timestamp alignment
+
+Note on action alignment:
+    Actions are synchronized to frames via NTP timestamps in the ActionBuffer.
+    The encoder yields actions aligned to each frame's PTS, which are then
+    aggregated (mean/last) for the predictor's single action input.
 """
 from __future__ import annotations
 
@@ -355,19 +368,39 @@ class VJepaPredictor(nn.Module):
             positions: Ignored (raw input mode)
             intermediate_tensors: For pipeline parallelism
             inputs_embeds: Pre-computed embeddings (optional)
-            **kwargs: Must contain 'latents' and optionally 'action'
+            **kwargs: Must contain 'latents' and optionally 'action' or 'actions'
 
         Returns:
             PredictionOutput with logits, pooled representation, and optionally
             predicted latents.
+
+        Note:
+            Actions can be provided as:
+            - 'action': Single action tensor (B, action_dim)
+            - 'actions': Per-frame actions from encoder (T, action_dim)
+                         These are aggregated to a single action per batch
         """
         latents = kwargs.get("latents")
         action = kwargs.get("action")
+        actions = kwargs.get("actions")  # Per-frame actions from encoder
 
         if latents is None:
             raise ValueError("latents required for predictor")
 
         B, L, D = latents.shape
+
+        # Handle per-frame actions from encoder (NTP-synchronized)
+        if actions is not None and action is None:
+            # Aggregate per-frame actions to single action
+            # Default: use mean across frames
+            if actions.dim() == 2:
+                # (T, action_dim) -> (action_dim,) -> (1, action_dim)
+                action = actions.mean(dim=0, keepdim=True)
+                if B > 1:
+                    action = action.expand(B, -1)
+            elif actions.dim() == 3:
+                # (B, T, action_dim) -> (B, action_dim)
+                action = actions.mean(dim=1)
 
         # Default action to zeros if not provided (PoC behavior)
         if action is None:

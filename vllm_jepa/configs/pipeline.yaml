@@ -1,18 +1,31 @@
 # vllm_jepa/configs/pipeline.yaml
-# V-JEPA Multi-Stage Pipeline Configuration
+# V-JEPA Multi-Stage Pipeline Configuration (GStreamer-based)
+#
+# Architecture:
+#   GStreamer Pipeline → VisionIOProcessor → OmniConnector → Stage 0 → Stage 1
 #
 # Stage Graph:
-#   Stage 0 (jepa_encoder): ViT encoder → latents
+#   Stage 0 (jepa_encoder): FrameBuffer → TubeletProcessor → ViT → latents
 #   Stage 1 (jepa_predictor): Action conditioning → predictions
 #
 # Data Flow:
-#   VisionIOProcessor → tubelets → Stage 0 → latents → Stage 1 → predictions
+#   GStreamer (decode+composite) → VisionIOProcessor → OmniConnector
+#     → Stage 0 (FrameBuffer → patchify → encode) → latents
+#     → Stage 1 (action + predict + pool) → predictions
 
 # Pipeline metadata
 pipeline:
   name: vjepa-inference
-  version: "1.0"
-  description: "V-JEPA 2 inference pipeline for video understanding"
+  version: "2.0"
+  description: "V-JEPA 2 inference pipeline with GStreamer-based media ingest"
+
+# Global parameters shared across stages
+# IMPORTANT: Stride must be consistent between FrameBuffer and async_chunk
+# to prevent "temporal tearing" in predictions
+global:
+  num_frames: 16      # Frames per clip
+  stride: 8           # Frame advance between predictions (~94ms @ 12fps)
+  target_size: [256, 256]  # Target frame dimensions
 
 # Connector configuration (inter-stage communication)
 connectors:
@@ -26,16 +39,27 @@ connectors:
 
 # Stage definitions
 stages:
-  # Stage 0: V-JEPA Encoder
+  # Stage 0: V-JEPA Encoder (with integrated FrameBuffer + patchify)
   - stage_id: 0
     stage_type: jepa_encoder
     model_stage: encoder
 
+    # Non-AR one-shot inference (no KV-cache)
+    worker_type: generation
+    scheduler_cls: vllm_omni.core.sched.omni_generation_scheduler.OmniGenerationScheduler
+
+    # Comprehension stage (input processing)
+    is_comprehension: true
+
     engine_args:
       model_arch: VJepaEncoder
       skip_tokenizer_init: true
+      enforce_eager: true  # No CUDA graphs for IsAttentionFree
       engine_output_type: latent
       trust_remote_code: true
+
+      # async_chunk processor for streaming to Stage 1
+      custom_process_next_stage_input_func: vllm_jepa.processors.async_chunk.encoder_to_predictor_chunk
 
       # Model configuration
       model_config:
@@ -44,27 +68,41 @@ stages:
         num_layers: 24
         patch_size: [2, 16, 16]
         in_channels: 3
-        num_frames: 16
-        image_size: [256, 256]
+        num_frames: ${global.num_frames}
+        stride: ${global.stride}
+        image_size: ${global.target_size}
         use_flash_attention: true
+        # Normalization location (must match io_processor.gstreamer.normalize_in_pipeline)
+        # If gstreamer.normalize_in_pipeline=false, set normalize_in_stage=true (default)
+        # If gstreamer.normalize_in_pipeline=true, set normalize_in_stage=false
+        normalize_in_stage: true
+
+    # Input from VisionIOProcessor
+    input_connectors:
+      from_vision: omni_connector
 
     # Output to Stage 1
     output_connectors:
       to_stage_1: shm_connector
 
-  # Stage 1: V-JEPA Predictor
+  # Stage 1: V-JEPA Predictor (with action conditioning)
   - stage_id: 1
     stage_type: jepa_predictor
     model_stage: predictor
 
+    # Non-AR one-shot inference
+    worker_type: generation
+    scheduler_cls: vllm_omni.core.sched.omni_generation_scheduler.OmniGenerationScheduler
+
     # Input sources:
-    # - 0: latents from encoder (Stage 0)
-    # - -1: action tensor from request (external)
+    # - 0: latents from encoder (Stage 0, via SharedMemoryConnector)
+    # - -1: action tensor from request (external, NTP-synchronized via ActionBuffer)
     input_sources: [0, -1]
 
     engine_args:
       model_arch: VJepaPredictor
       skip_tokenizer_init: true
+      enforce_eager: true
       engine_output_type: prediction
       trust_remote_code: true
 
@@ -86,22 +124,38 @@ stages:
     final_output: true
     final_output_type: prediction
 
-# IO Processor configuration
+# IO Processor configuration (GStreamer-based)
 io_processor:
   plugin: vllm_jepa.io_processor
   class: VisionIOProcessor
 
   config:
+    # Use GStreamer for media ingest (set false for legacy backend)
+    use_gstreamer: true
+
+    # Inherit global parameters
+    num_frames: ${global.num_frames}
+    stride: ${global.stride}
+    target_size: ${global.target_size}
+
     patch_profile: vjepa
-    target_size: [256, 256]
-    num_frames: 16
-    stride: 8
+
+    # GStreamer pipeline configuration
+    gstreamer:
+      # Hardware acceleration (auto-detect: jetson, nvidia, intel, amd, cpu)
+      hw_target: null  # null for auto-detect
+
+      # Backpressure control
+      max_buffers: 2
+
+      # NTP clock synchronization for action alignment
+      ntp_server: null  # Set to "pool.ntp.org" for NTP sync
+
+      # GPU normalization via GL shader (reduces Stage 0 load)
+      normalize_in_pipeline: false
 
     # Sensor stacking for stereo (optional)
     stack_sensors: null  # Set to ["cam_left", "cam_right"] for stereo
-
-    # Backend selection (auto-detect by default)
-    backend: null  # nvdec, vaapi, ffmpeg, or null for auto
 
 # Inference settings
 inference:

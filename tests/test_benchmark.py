@@ -68,9 +68,9 @@ class TestBenchmarkResults:
         results.compute_statistics()
 
         assert results.l_comp_mean_ms == 100.0  # (90+95+100+105+110)/5
-        assert results.l_comp_median_ms == 120.0
-        assert results.l_comp_min_ms == 100.0
-        assert results.l_comp_max_ms == 140.0
+        assert results.l_comp_median_ms == 100.0  # middle value of sorted [90,95,100,105,110]
+        assert results.l_comp_min_ms == 90.0
+        assert results.l_comp_max_ms == 110.0
         assert results.total_frames == 80  # 5 * 16
 
     def test_compute_statistics_with_percentiles(self):
@@ -216,15 +216,12 @@ class TestBICBenchmarkClient:
         # Check payload is appended
         assert frame[4 + header_len:] == payload
 
-    def test_client_requires_context_manager(self):
+    async def test_client_requires_context_manager(self):
         """Test client raises error if not using context manager."""
         client = BICBenchmarkClient("ws://localhost:8000/v1/omni/streams")
 
         with pytest.raises(RuntimeError, match="Not connected"):
-            import asyncio
-            asyncio.get_event_loop().run_until_complete(
-                client.stream_synthetic(num_frames=1)
-            )
+            await client.stream_synthetic(num_frames=1)
 
     def test_stream_result_with_predictions(self):
         """Test StreamResult stores predictions."""

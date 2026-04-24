@@ -58,6 +58,6 @@ pytest tests/ -v
 ## Key References
 
 - `PLAN.md` — Full scope document with roadmap
-- `docs/diagrams/` — Architecture diagrams (D2 sources + SVG)
+- `docs/diagrams/README.md` — **Read before editing diagrams** (D2 build commands, visual language)
 - `docs/cross-repo-analysis.md` — Interface inventory
 - `vjepa2-demo/benchmark/results/` — Baseline measurements
