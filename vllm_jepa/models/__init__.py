@@ -15,14 +15,29 @@ Both stages implement IsAttentionFree to bypass KV-cache scheduling.
 from vllm_jepa.models.encoder import VJepaEncoder, EncoderConfig
 from vllm_jepa.models.predictor import VJepaPredictor, PredictorConfig, PredictionOutput
 from vllm_jepa.models.tubelet import TubeletProcessor, TubeletConfig, TubeletEmbedding
+from vllm_jepa.models.registry import (
+    StageType,
+    ModelRegistration,
+    VJEPA_MODELS,
+    get_model_class,
+    register_with_vllm_omni,
+)
 
 __all__ = [
+    # Models
     "VJepaEncoder",
     "EncoderConfig",
     "VJepaPredictor",
     "PredictorConfig",
     "PredictionOutput",
+    # Preprocessing
     "TubeletProcessor",
     "TubeletConfig",
     "TubeletEmbedding",
+    # Registry
+    "StageType",
+    "ModelRegistration",
+    "VJEPA_MODELS",
+    "get_model_class",
+    "register_with_vllm_omni",
 ]
