@@ -17,6 +17,11 @@ Key design decisions:
 - Profile-aware: Supports V-JEPA (3D tubelets) and CLIP (2D patches) profiles
 - Variable input channels: Supports stacked sensors (stereo: 6ch, quad: 12ch)
 - Integrated preprocessing: FrameBuffer and patchify co-located for model-specific stride
+
+JWMSP Tracing:
+    When metrics is provided, the encoder records:
+    - input_preprocess: Time for TubeletProcessor (patchify + normalize)
+    - jepa_encode: Time for ViT forward pass
 """
 from __future__ import annotations
 
@@ -29,6 +34,7 @@ import torch.nn as nn
 
 from vllm_jepa.io_processor.frame_buffer import FrameBuffer, ActionBuffer
 from vllm_jepa.models.tubelet import TubeletProcessor, TubeletConfig
+from vllm_jepa.tracing import JWMSPMetrics, jwmsp_span
 
 if TYPE_CHECKING:
     pass
@@ -235,9 +241,16 @@ class VJepaEncoder(nn.Module):
     is_attention_free = True
     is_pooling_model = True
 
-    def __init__(self, config: EncoderConfig | None = None, num_frames: int = 16, stride: int = 8):
+    def __init__(
+        self,
+        config: EncoderConfig | None = None,
+        num_frames: int = 16,
+        stride: int = 8,
+        metrics: JWMSPMetrics | None = None,
+    ):
         super().__init__()
         self.config = config or EncoderConfig()
+        self.metrics = metrics  # JWMSP metrics collector for tracing
 
         # Preprocessing components (per GStreamer architecture)
         self.frame_buffer = FrameBuffer(num_frames=num_frames, stride=stride)
@@ -354,46 +367,66 @@ class VJepaEncoder(nn.Module):
         # Batch mode (pre-accumulated data)
         profile = kwargs.get("profile", "vjepa")
 
-        if inputs_embeds is not None:
-            x = inputs_embeds
-        elif profile == "vjepa":
-            tubelets = kwargs.get("tubelets")
-            if tubelets is None:
-                raise ValueError("tubelets required for vjepa profile")
-            # tubelets: (B, C, T, H, W) or (N, C, t, h, w)
-            if tubelets.dim() == 5 and tubelets.shape[2] > 2:
-                # Full clip: (B, C, T, H, W) - process through TubeletProcessor
-                x = self.tubelet_embed(tubelets)
+        # JWMSP: input_preprocess span - embedding tubelets/patches
+        with jwmsp_span(
+            "input_preprocess",
+            attributes={"profile": profile, "batch_mode": True},
+            metrics=self.metrics,
+        ) as span:
+            if inputs_embeds is not None:
+                x = inputs_embeds
+            elif profile == "vjepa":
+                tubelets = kwargs.get("tubelets")
+                if tubelets is None:
+                    raise ValueError("tubelets required for vjepa profile")
+                # tubelets: (B, C, T, H, W) or (N, C, t, h, w)
+                if tubelets.dim() == 5 and tubelets.shape[2] > 2:
+                    # Full clip: (B, C, T, H, W) - process through TubeletProcessor
+                    x = self.tubelet_embed(tubelets)
+                else:
+                    # Pre-patchified tubelets
+                    x = self.tubelet_embed(tubelets)
+            elif profile == "clip":
+                patches = kwargs.get("patches")
+                if patches is None:
+                    raise ValueError("patches required for clip profile")
+                # patches: (B, C, H, W)
+                x = self.patch_embed(patches)
             else:
-                # Pre-patchified tubelets
-                x = self.tubelet_embed(tubelets)
-        elif profile == "clip":
-            patches = kwargs.get("patches")
-            if patches is None:
-                raise ValueError("patches required for clip profile")
-            # patches: (B, C, H, W)
-            x = self.patch_embed(patches)
-        else:
-            raise ValueError(f"Unknown profile: {profile}")
+                raise ValueError(f"Unknown profile: {profile}")
 
-        B = x.shape[0]
+            B = x.shape[0]
 
-        # Add CLS token
-        cls_tokens = self.cls_token.expand(B, -1, -1)
-        x = torch.cat([cls_tokens, x], dim=1)
+            # Add CLS token
+            cls_tokens = self.cls_token.expand(B, -1, -1)
+            x = torch.cat([cls_tokens, x], dim=1)
 
-        # Add positional embedding
-        x = x + self.pos_embed[:, :x.shape[1], :]
+            # Add positional embedding
+            x = x + self.pos_embed[:, :x.shape[1], :]
 
-        # Apply transformer blocks
-        for block in self.blocks:
-            x = block(x)
+            span.set_attribute("num_patches", x.shape[1])
+            span.set_attribute("batch_size", B)
 
-        # Final normalization
-        x = self.norm(x)
+        # JWMSP: jepa_encode span - ViT transformer
+        with jwmsp_span(
+            "jepa_encode",
+            attributes={
+                "num_layers": len(self.blocks),
+                "embed_dim": self.config.embed_dim,
+            },
+            metrics=self.metrics,
+        ) as span:
+            # Apply transformer blocks
+            for block in self.blocks:
+                x = block(x)
 
-        # Pool
-        x = self.pooler(x)
+            # Final normalization
+            x = self.norm(x)
+
+            # Pool
+            x = self.pooler(x)
+
+            span.set_attribute("output_shape", list(x.shape))
 
         return x
 
@@ -411,6 +444,10 @@ class VJepaEncoder(nn.Module):
 
         Called by GStreamer callback via OmniConnector.
         Accumulates frames in FrameBuffer, returns latents when clip is ready.
+
+        JWMSP spans recorded:
+        - input_preprocess: Time for frame reshape and tubelet embedding
+        - jepa_encode: Time for ViT transformer blocks
 
         Args:
             tensor: Frame tensor (C, H, W)
@@ -430,35 +467,54 @@ class VJepaEncoder(nn.Module):
         # Consume clip and actions
         frames, actions = self.frame_buffer.consume()
 
-        # frames shape: (T, C, H, W)
-        # Need to convert to (B, C, T, H, W) for tubelet embedding
-        frames = frames.permute(1, 0, 2, 3).unsqueeze(0)  # (1, C, T, H, W)
+        # JWMSP: input_preprocess span - patchify and normalize
+        with jwmsp_span(
+            "input_preprocess",
+            attributes={"num_frames": frames.shape[0]},
+            metrics=self.metrics,
+        ) as span:
+            # frames shape: (T, C, H, W)
+            # Need to convert to (B, C, T, H, W) for tubelet embedding
+            frames = frames.permute(1, 0, 2, 3).unsqueeze(0)  # (1, C, T, H, W)
 
-        # Process through tubelet processor (patchify + normalize)
-        # Note: For now we skip this and go directly to embedding
-        # In production, would be: frames = self.tubelet_processor(frames)
+            # Process through tubelet processor (patchify + normalize)
+            # Note: For now we skip this and go directly to embedding
+            # In production, would be: frames = self.tubelet_processor(frames)
 
-        # Embed tubelets
-        x = self.tubelet_embed(frames)
+            # Embed tubelets
+            x = self.tubelet_embed(frames)
 
-        B = x.shape[0]
+            B = x.shape[0]
 
-        # Add CLS token
-        cls_tokens = self.cls_token.expand(B, -1, -1)
-        x = torch.cat([cls_tokens, x], dim=1)
+            # Add CLS token
+            cls_tokens = self.cls_token.expand(B, -1, -1)
+            x = torch.cat([cls_tokens, x], dim=1)
 
-        # Add positional embedding
-        x = x + self.pos_embed[:, :x.shape[1], :]
+            # Add positional embedding
+            x = x + self.pos_embed[:, :x.shape[1], :]
 
-        # Apply transformer blocks
-        for block in self.blocks:
-            x = block(x)
+            span.set_attribute("num_patches", x.shape[1])
 
-        # Final normalization
-        x = self.norm(x)
+        # JWMSP: jepa_encode span - ViT transformer
+        with jwmsp_span(
+            "jepa_encode",
+            attributes={
+                "num_layers": len(self.blocks),
+                "embed_dim": self.config.embed_dim,
+            },
+            metrics=self.metrics,
+        ) as span:
+            # Apply transformer blocks
+            for block in self.blocks:
+                x = block(x)
 
-        # Pool
-        latents = self.pooler(x)
+            # Final normalization
+            x = self.norm(x)
+
+            # Pool
+            latents = self.pooler(x)
+
+            span.set_attribute("latents_shape", list(latents.shape))
 
         return {"latents": latents, "actions": actions}
 
@@ -467,6 +523,14 @@ class VJepaEncoder(nn.Module):
         self.frame_buffer.clear()
         self.action_buffer.clear()
 
+    def set_metrics(self, metrics: JWMSPMetrics) -> None:
+        """Set JWMSP metrics collector for tracing.
+
+        Args:
+            metrics: JWMSPMetrics instance to record spans to.
+        """
+        self.metrics = metrics
+
     @classmethod
     def from_pretrained(
         cls,
@@ -474,6 +538,7 @@ class VJepaEncoder(nn.Module):
         config: EncoderConfig | None = None,
         num_frames: int = 16,
         stride: int = 8,
+        metrics: JWMSPMetrics | None = None,
     ) -> VJepaEncoder:
         """Load encoder from pretrained weights.
 
@@ -482,6 +547,7 @@ class VJepaEncoder(nn.Module):
             config: Optional config override
             num_frames: Frames per clip
             stride: Frame advance between clips
+            metrics: Optional JWMSP metrics collector for tracing
 
         Returns:
             Initialized VJepaEncoder
@@ -490,5 +556,5 @@ class VJepaEncoder(nn.Module):
         # In production, this would load from:
         # - facebook/vjepa2-vitl-fpc16-256-ssv2
         # - Local checkpoint
-        model = cls(config, num_frames=num_frames, stride=stride)
+        model = cls(config, num_frames=num_frames, stride=stride, metrics=metrics)
         return model

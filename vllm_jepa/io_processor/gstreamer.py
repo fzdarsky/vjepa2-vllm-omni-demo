@@ -12,6 +12,7 @@ Key features:
 - DMA-BUF zero-copy import to PyTorch CUDA tensors
 - NTP clock synchronization for action alignment
 - Native backpressure via appsink flow control
+- JWMSP tracing spans for latency measurement
 """
 from __future__ import annotations
 
@@ -20,10 +21,15 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
 import torch
+
+from vllm_jepa.tracing import JWMSPMetrics, jwmsp_span
+
+if TYPE_CHECKING:
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -176,18 +182,27 @@ class GStreamerPipeline:
 
     Handles hardware-accelerated decode, multi-source compositing,
     and DMA-BUF export for zero-copy GPU tensor import.
+
+    JWMSP Tracing:
+        When metrics is provided, the pipeline records:
+        - input_receive: Time to pull sample from appsink
+        - input_decode: Time to import buffer to PyTorch tensor
+
+        These spans enable apples-to-apples comparison with vjepa2-demo baseline.
     """
 
     def __init__(
         self,
         config: PipelineConfig,
         on_frame_callback: Callable[[torch.Tensor, int, dict | None], None] | None = None,
+        metrics: JWMSPMetrics | None = None,
     ):
         if not GST_AVAILABLE:
             raise RuntimeError("GStreamer not available. Install PyGObject and GStreamer.")
 
         self.config = config
         self.on_frame_callback = on_frame_callback
+        self.metrics = metrics  # JWMSP metrics collector for tracing
         self.hw_target = HardwareDetector.detect()
         self.pipeline: Gst.Pipeline | None = None
         self.compositor: Gst.Element | None = None
@@ -311,18 +326,38 @@ class GStreamerPipeline:
             # clock.wait_for_sync(Gst.CLOCK_TIME_NONE)
 
     def _on_new_sample(self, appsink: GstApp.AppSink) -> Gst.FlowReturn:
-        """Callback when new frame is available."""
-        sample = appsink.emit("pull-sample")
-        if sample is None:
-            return Gst.FlowReturn.ERROR
+        """Callback when new frame is available.
 
-        buffer = sample.get_buffer()
+        JWMSP spans recorded:
+        - input_receive: Time to pull sample from appsink
+        - input_decode: Time to import buffer to PyTorch tensor
+                        (actual decode happened in GStreamer pipeline)
+        """
+        # JWMSP: input_receive span - pulling sample from appsink
+        with jwmsp_span(
+            "input_receive",
+            attributes={"source": "gstreamer_appsink"},
+            metrics=self.metrics,
+        ) as span:
+            sample = appsink.emit("pull-sample")
+            if sample is None:
+                return Gst.FlowReturn.ERROR
 
-        # Extract timestamp (NTP-synced if configured)
-        pts_ns = buffer.pts
+            buffer = sample.get_buffer()
+            pts_ns = buffer.pts
+            span.set_attribute("pts_ns", pts_ns)
 
-        # Import buffer to PyTorch tensor
-        tensor = self._buffer_to_tensor(buffer, sample.get_caps())
+        # JWMSP: input_decode span - importing buffer to tensor
+        # Note: actual decode happened in GStreamer pipeline, we measure handoff
+        with jwmsp_span(
+            "input_decode",
+            attributes={"hw_target": self.hw_target.value},
+            metrics=self.metrics,
+        ) as span:
+            caps = sample.get_caps()
+            tensor = self._buffer_to_tensor(buffer, caps)
+            span.set_attribute("tensor_shape", list(tensor.shape))
+            span.set_attribute("tensor_device", str(tensor.device))
 
         # Extract action metadata if present (via GstMeta)
         action_meta = self._extract_action_meta(buffer)
@@ -528,20 +563,40 @@ class GStreamerPipeline:
     def is_running(self) -> bool:
         return self._running
 
+    def set_metrics(self, metrics: JWMSPMetrics) -> None:
+        """Set JWMSP metrics collector for tracing.
+
+        Can be called after construction to enable tracing.
+
+        Args:
+            metrics: JWMSPMetrics instance to record spans to.
+        """
+        self.metrics = metrics
+
 
 def create_file_source_pipeline(
     video_path: str,
     on_frame_callback: Callable[[torch.Tensor, int, dict | None], None],
     target_size: tuple[int, int] = (256, 256),
+    metrics: JWMSPMetrics | None = None,
 ) -> GStreamerPipeline:
     """
     Convenience function to create a pipeline for video file input.
 
     Useful for benchmarking with reproducible input.
+
+    Args:
+        video_path: Path to video file.
+        on_frame_callback: Callback for each decoded frame.
+        target_size: Target (width, height) for output frames.
+        metrics: Optional JWMSP metrics collector for tracing.
+
+    Returns:
+        Configured GStreamerPipeline ready to start.
     """
     config = PipelineConfig(
         sources=[SourceConfig(type="file", path=video_path)],
         target_width=target_size[0],
         target_height=target_size[1],
     )
-    return GStreamerPipeline(config, on_frame_callback)
+    return GStreamerPipeline(config, on_frame_callback, metrics=metrics)

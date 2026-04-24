@@ -26,6 +26,12 @@ Note on action alignment:
     Actions are synchronized to frames via NTP timestamps in the ActionBuffer.
     The encoder yields actions aligned to each frame's PTS, which are then
     aggregated (mean/last) for the predictor's single action input.
+
+JWMSP Tracing:
+    When metrics is provided, the predictor records:
+    - jepa_predict: Time for predictor transformer blocks
+    - jepa_pool: Time for attention pooling
+    - output_postprocess: Time for classification head
 """
 from __future__ import annotations
 
@@ -35,6 +41,8 @@ from typing import TYPE_CHECKING, Any
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from vllm_jepa.tracing import JWMSPMetrics, jwmsp_span
 
 if TYPE_CHECKING:
     pass
@@ -286,9 +294,14 @@ class VJepaPredictor(nn.Module):
     supports_multimodal_raw_input_only = True
     is_attention_free = True
 
-    def __init__(self, config: PredictorConfig | None = None):
+    def __init__(
+        self,
+        config: PredictorConfig | None = None,
+        metrics: JWMSPMetrics | None = None,
+    ):
         super().__init__()
         self.config = config or PredictorConfig()
+        self.metrics = metrics  # JWMSP metrics collector for tracing
 
         # Action embedding
         self.action_embed = ActionEmbedding(
@@ -419,18 +432,44 @@ class VJepaPredictor(nn.Module):
         # Broadcast action to all positions
         x = latents + action_proj.unsqueeze(1)
 
-        # Apply predictor transformer blocks
-        for block in self.blocks:
-            x = block(x)
+        # JWMSP: jepa_predict span - predictor transformer blocks
+        with jwmsp_span(
+            "jepa_predict",
+            attributes={
+                "num_layers": len(self.blocks),
+                "embed_dim": self.config.embed_dim,
+                "sequence_length": x.shape[1],
+            },
+            metrics=self.metrics,
+        ) as span:
+            # Apply predictor transformer blocks
+            for block in self.blocks:
+                x = block(x)
 
-        # Final normalization
-        predicted = self.norm(x)
+            # Final normalization
+            predicted = self.norm(x)
 
-        # Pool to single vector
-        pooled = self.pooler(predicted)
+            span.set_attribute("predicted_shape", list(predicted.shape))
 
-        # Classification
-        logits = self.head(pooled)
+        # JWMSP: jepa_pool span - attention pooling
+        with jwmsp_span(
+            "jepa_pool",
+            attributes={"pooler_type": self.config.pooler_type},
+            metrics=self.metrics,
+        ) as span:
+            # Pool to single vector
+            pooled = self.pooler(predicted)
+            span.set_attribute("pooled_shape", list(pooled.shape))
+
+        # JWMSP: output_postprocess span - classification head
+        with jwmsp_span(
+            "output_postprocess",
+            attributes={"num_classes": self.config.num_classes},
+            metrics=self.metrics,
+        ) as span:
+            # Classification
+            logits = self.head(pooled)
+            span.set_attribute("logits_shape", list(logits.shape))
 
         return PredictionOutput(
             logits=logits,
@@ -446,21 +485,31 @@ class VJepaPredictor(nn.Module):
         """Get number of output classes."""
         return self.config.num_classes
 
+    def set_metrics(self, metrics: JWMSPMetrics) -> None:
+        """Set JWMSP metrics collector for tracing.
+
+        Args:
+            metrics: JWMSPMetrics instance to record spans to.
+        """
+        self.metrics = metrics
+
     @classmethod
     def from_pretrained(
         cls,
         model_path: str,
         config: PredictorConfig | None = None,
+        metrics: JWMSPMetrics | None = None,
     ) -> VJepaPredictor:
         """Load predictor from pretrained weights.
 
         Args:
             model_path: Path to checkpoint or HuggingFace model ID
             config: Optional config override
+            metrics: Optional JWMSP metrics collector for tracing
 
         Returns:
             Initialized VJepaPredictor
         """
         # Placeholder for weight loading
-        model = cls(config)
+        model = cls(config, metrics=metrics)
         return model

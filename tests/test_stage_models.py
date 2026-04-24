@@ -350,3 +350,169 @@ class TestEncoderPredictorIntegration:
         # Verify gradients exist
         assert tubelets.grad is not None
         assert tubelets.grad.abs().sum() > 0
+
+
+class TestStreamingModeIntegration:
+    """Integration tests for streaming mode (frame-by-frame processing)."""
+
+    def test_encoder_streaming_mode(self):
+        """Test encoder in streaming mode (frame-by-frame)."""
+        encoder_config = EncoderConfig(
+            embed_dim=128,
+            num_heads=4,
+            num_layers=1,
+            patch_size=(2, 8, 8),
+            num_frames=4,
+            image_size=(32, 32),
+        )
+        encoder = VJepaEncoder(config=encoder_config, num_frames=4, stride=2)
+
+        # Feed frames one by one
+        results = []
+        for i in range(8):  # Feed 8 frames
+            frame = torch.randn(3, 32, 32)
+            result = encoder(tensor=frame, pts_ns=i * 33_333_333)  # ~30fps
+            results.append(result)
+
+        # First 4 frames should return None (accumulating)
+        for i in range(3):
+            assert results[i] is None
+
+        # 4th frame should trigger first encoding
+        assert results[3] is not None
+        assert "latents" in results[3]
+        assert results[3]["latents"].shape[0] == 1  # Batch size 1
+
+        # 6th frame should trigger second encoding (stride=2)
+        assert results[5] is not None
+
+    def test_encoder_streaming_with_actions(self):
+        """Test encoder streaming mode with action metadata."""
+        encoder_config = EncoderConfig(
+            embed_dim=128,
+            num_heads=4,
+            num_layers=1,
+            patch_size=(2, 8, 8),
+            num_frames=4,
+            image_size=(32, 32),
+        )
+        encoder = VJepaEncoder(config=encoder_config, num_frames=4, stride=2)
+
+        # Feed frames with actions
+        for i in range(4):
+            frame = torch.randn(3, 32, 32)
+            action = torch.randn(7)
+            action_meta = {"action": action}
+            result = encoder(
+                tensor=frame,
+                pts_ns=i * 33_333_333,
+                action_meta=action_meta,
+            )
+
+        # Result should include actions
+        assert result is not None
+        assert "actions" in result
+
+    def test_encoder_reset_clears_buffer(self):
+        """Test that reset() clears the frame buffer."""
+        encoder_config = EncoderConfig(
+            embed_dim=128,
+            num_heads=4,
+            num_layers=1,
+            patch_size=(2, 8, 8),
+            num_frames=4,
+            image_size=(32, 32),
+        )
+        encoder = VJepaEncoder(config=encoder_config, num_frames=4, stride=2)
+
+        # Add some frames
+        for i in range(2):
+            encoder(tensor=torch.randn(3, 32, 32), pts_ns=i * 33_333_333)
+
+        assert encoder.frame_buffer.frame_count == 2
+
+        # Reset
+        encoder.reset()
+
+        assert encoder.frame_buffer.frame_count == 0
+
+    def test_streaming_to_predictor_flow(self):
+        """Test complete streaming flow: frames → encoder → predictor."""
+        # Small encoder
+        encoder_config = EncoderConfig(
+            embed_dim=128,
+            num_heads=4,
+            num_layers=1,
+            patch_size=(2, 8, 8),
+            num_frames=4,
+            image_size=(32, 32),
+        )
+        encoder = VJepaEncoder(config=encoder_config, num_frames=4, stride=2)
+
+        # Small predictor
+        predictor_config = PredictorConfig(
+            embed_dim=128,
+            num_heads=4,
+            num_layers=1,
+            action_dim=7,
+            num_classes=10,
+        )
+        predictor = VJepaPredictor(predictor_config)
+
+        # Simulate streaming frames
+        predictions = []
+        for i in range(8):
+            frame = torch.randn(3, 32, 32)
+            result = encoder(tensor=frame, pts_ns=i * 33_333_333)
+
+            if result is not None:
+                # Got latents, run predictor
+                latents = result["latents"]
+                actions = result.get("actions")
+                prediction = predictor(latents=latents, actions=actions)
+                predictions.append(prediction)
+
+        # Should have multiple predictions due to stride=2
+        assert len(predictions) >= 2
+
+        # Each prediction should have logits
+        for pred in predictions:
+            assert pred.logits.shape == (1, 10)
+
+    def test_streaming_continuous_inference(self):
+        """Test continuous inference with overlapping clips."""
+        encoder_config = EncoderConfig(
+            embed_dim=64,
+            num_heads=2,
+            num_layers=1,
+            patch_size=(2, 8, 8),
+            num_frames=4,
+            image_size=(32, 32),
+        )
+        encoder = VJepaEncoder(config=encoder_config, num_frames=4, stride=2)
+
+        predictor_config = PredictorConfig(
+            embed_dim=64,
+            num_heads=2,
+            num_layers=1,
+        )
+        predictor = VJepaPredictor(predictor_config)
+
+        # Simulate 30 frames (~1 second at 30fps)
+        num_frames = 30
+        inference_count = 0
+
+        for i in range(num_frames):
+            frame = torch.randn(3, 32, 32)
+            result = encoder(tensor=frame, pts_ns=i * 33_333_333)
+
+            if result is not None:
+                latents = result["latents"]
+                predictor(latents=latents)
+                inference_count += 1
+
+        # With num_frames=4 and stride=2, should get:
+        # First inference at frame 3 (0-indexed), then every 2 frames
+        # For 30 frames: frames 3, 5, 7, ..., 29 = 14 inferences
+        expected_inferences = (num_frames - encoder_config.num_frames) // encoder.frame_buffer.stride + 1
+        assert inference_count == expected_inferences

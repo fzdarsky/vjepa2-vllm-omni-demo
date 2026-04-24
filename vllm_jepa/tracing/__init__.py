@@ -27,20 +27,24 @@ L_comp Calculation:
 """
 from vllm_jepa.tracing.jwmsp import (
     JWMSP_SPANS,
+    JWMSPCollector,
     JWMSPMetrics,
-    get_tracer,
-    jwmsp_span,
-    compute_lcomp,
     TracingConfig,
+    compute_lcomp,
+    compute_rtf,
+    get_tracer,
     init_tracing,
+    jwmsp_span,
 )
 
 __all__ = [
     "JWMSP_SPANS",
+    "JWMSPCollector",
     "JWMSPMetrics",
-    "get_tracer",
-    "jwmsp_span",
-    "compute_lcomp",
     "TracingConfig",
+    "compute_lcomp",
+    "compute_rtf",
+    "get_tracer",
     "init_tracing",
+    "jwmsp_span",
 ]
