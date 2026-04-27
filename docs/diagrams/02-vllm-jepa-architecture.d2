@@ -22,7 +22,11 @@ inputs: "Inputs" {
   image_in: "Image" { class: modality }
   video_in: "Video" { class: modality }
   audio_in: "Audio" { class: modality }
-  action_in: "Action\n(future)" { class: modality }
+  action_in: "Action" {
+    class: modality
+    style.stroke: "#9333ea"
+    style.stroke-dash: 5
+  }
 }
 
 # ============================================================================
@@ -185,6 +189,11 @@ outputs: "Outputs" {
   image_out: "Image" { class: modality }
   video_out: "Video" { class: modality }
   predictions_out: "Predictions\n(V-JEPA)" { class: modality }
+  actions_out: "Actions\n(V-JEPA 2-AC)" {
+    class: modality
+    style.stroke: "#9333ea"
+    style.stroke-dash: 5
+  }
 }
 
 # ============================================================================
@@ -325,10 +334,10 @@ processor_stage0_connector: "OmniConnector" {
 }
 
 # ============================================================================
-# STAGE 0: V-JEPA ENCODER (Alternative to Thinker for video)
+# STAGE 0: V-JEPA MODEL (Encoder + Classification)
 # ============================================================================
 
-stage0_vjepa: "Stage 0: V-JEPA Encoder" {
+stage0_vjepa: "Stage 0: V-JEPA Model" {
   class: omni-stage
 
   frame_buffer: "FrameBuffer\n(stride=8)" { class: vjepa-block }
@@ -345,11 +354,22 @@ stage0_vjepa: "Stage 0: V-JEPA Encoder" {
     flash_attn: "Flash Attention\n(bidirectional)" { class: vllm-block }
 
     patch_embed -> pos_embed -> vit_layers
-    vit_layers -> flash_attn: "uses"
+
+    # Annotation-style link (not data flow)
+    vit_layers -- flash_attn: "uses" {
+      style.stroke-dash: 3
+      style.stroke: "#94a3b8"
+    }
   }
 
-  action_buffer: "ActionBuffer\n(NTP-synced)" { class: vjepa-block }
+  # Classification head (active path for V-JEPA 2)
+  pooler: "Attentive Pooler" { class: vjepa-block }
+  classifier: "Task Head\n(classification)" { class: vjepa-block }
 
+  # Action buffer for future AC support
+  action_buffer: "ActionBuffer\n(NTP-synced)" { class: future-block }
+
+  # Internal flow: preprocessing
   frame_buffer -> normalize
   frame_buffer -> action_buffer: "action_meta" {
     style.stroke: "#9333ea"
@@ -357,6 +377,12 @@ stage0_vjepa: "Stage 0: V-JEPA Encoder" {
   }
   normalize -> patchify
   patchify -> vit_encoder.patch_embed
+
+  # Internal flow: active classification path
+  vit_encoder -> pooler: "latents"
+  pooler -> classifier: "pooled"
+
+  # Future: action sync to encoder
   action_buffer -> vit_encoder: "synced\nactions" {
     style.stroke: "#9333ea"
     style.stroke-dash: 5
@@ -364,46 +390,52 @@ stage0_vjepa: "Stage 0: V-JEPA Encoder" {
 }
 
 # ============================================================================
-# OmniConnector between V-JEPA ENCODER and V-JEPA Predictor
+# OmniConnector between V-JEPA Model and V-JEPA Predictor
 # ============================================================================
 
 stage0_stage1_connector: "OmniConnector" {
   class: omni-connector
-  style.stroke-width: 3
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
+  style.stroke-width: 2
 }
 
 # ============================================================================
-# STAGE 1: V-JEPA PREDICTOR (Alternative decoder for video understanding)
+# STAGE 1: V-JEPA PREDICTOR (Action-Conditioned Planning)
 # ============================================================================
 
 stage1_vjepa: "Stage 1: V-JEPA Predictor" {
   class: omni-stage
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
 
-  action_encoder: "Action Encoder\n(future)" { class: future-block }
+  action_encoder: "Action Encoder" { class: future-block }
 
-  predictor: "JEPA Predictor\n(latent prediction)" { class: vjepa-block }
+  predictor: "JEPA Predictor\n(block-causal)" { class: future-block }
 
   latent_buffer: "Running\nLatent Buffer" {
     shape: cylinder
-    style.fill: "#ffedd5"
-    style.stroke: "#ea580c"
+    style.fill: "#f3e8ff"
+    style.stroke: "#9333ea"
     style.stroke-width: 2
+    style.stroke-dash: 5
   }
 
-  pooler: "Attentive Pooler" { class: vjepa-block }
+  planning: "MPC / CEM\n(planning)" { class: future-block }
 
-  classifier: "Task Head\n(classification, etc.)" { class: vjepa-block }
-
+  # Internal flow
   action_encoder -> predictor: "action\nembed" {
     style.stroke: "#9333ea"
     style.stroke-dash: 5
   }
-  predictor <-> latent_buffer: "context" {
-    style.stroke: "#ea580c"
-    style.stroke-dash: 3
+  predictor <-> latent_buffer: "rollout\ncontext" {
+    style.stroke: "#9333ea"
+    style.stroke-dash: 5
   }
-  predictor -> pooler: "predicted\nlatents"
-  pooler -> classifier: "pooled"
+  predictor -> planning: "predicted\nlatents" {
+    style.stroke: "#9333ea"
+    style.stroke-dash: 5
+  }
 }
 
 # ============================================================================
@@ -460,27 +492,44 @@ processor_stage0_connector <-> stage0_vjepa.frame_buffer: "backpressure" {
   }
 }
 
-# V-JEPA Encoder to Connector (latents + synced actions)
-stage0_vjepa -> stage0_stage1_connector: "latents +\nactions" {
+# ============================================================================
+# V-JEPA ACTIVE PATH: Stage 0 Classification → Output
+# ============================================================================
+
+# V-JEPA Model to Predictions output (active path)
+stage0_vjepa.classifier -> outputs.predictions_out: "top-k\nlabels" {
   style.stroke: "#ea580c"
+  style.stroke-width: 2
+}
+
+# ============================================================================
+# V-JEPA FUTURE PATH: Stage 0 → Connector → Stage 1 → Output
+# ============================================================================
+
+# V-JEPA Model to Connector (latents for predictor)
+stage0_vjepa.vit_encoder -> stage0_stage1_connector: "latents" {
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
   style.stroke-width: 2
 }
 
 # Connector to V-JEPA Predictor (latents = source 0)
 stage0_stage1_connector -> stage1_vjepa.predictor: "latents\n(source 0)" {
-  style.stroke: "#ea580c"
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
   style.stroke-width: 2
 }
 
-# Action flows from connector to V-JEPA Predictor (in-band via multi_modal_data) - future
+# Action flows from connector to V-JEPA Predictor (in-band via multi_modal_data)
 stage0_stage1_connector -> stage1_vjepa.action_encoder: "action\n(source -1)" {
   style.stroke: "#9333ea"
   style.stroke-dash: 5
 }
 
-# V-JEPA Predictor to Predictions output
-stage1_vjepa.classifier -> outputs.predictions_out: "top-k\nlabels" {
-  style.stroke: "#ea580c"
+# V-JEPA Predictor planning to output (planned actions)
+stage1_vjepa.planning -> outputs.actions_out: "planned\nactions" {
+  style.stroke: "#9333ea"
+  style.stroke-dash: 5
   style.stroke-width: 2
 }
 
