@@ -2,6 +2,7 @@
 vllm/
 vllm-omni/
 vjepa2-demo/
+facebook-vjepa2/
 
 # Research symlink (points to external repo)
 research
@@ -28,6 +29,9 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Build logs
+*.log
 
 # Jupyter
 .ipynb_checkpoints/

@@ -1,0 +1,96 @@
+# vLLM-Omni + VisionIOProcessor (CUDA variant)
+#
+# Build: podman build -f Containerfile.cuda -t vllm-omni-jepa-cuda:latest .
+# Run:   podman run --rm -p 8080:8080 --device nvidia.com/gpu=all -v ./models:/model:ro vllm-omni-jepa-cuda:latest
+#
+# Base: Red Hat RHOAI Pipeline Runtime with CUDA 12.9.1 + PyTorch
+# Arch: x86_64 only (NVIDIA GPU required)
+
+FROM registry.redhat.io/rhoai/odh-pipeline-runtime-pytorch-cuda-py312-rhel9:v3.4.0-ea.1
+
+WORKDIR /app
+
+# =============================================================================
+# System dependencies: GStreamer for video decode
+# =============================================================================
+USER root
+
+# GStreamer packages from RHEL repos
+# Note: NVDEC hardware decode requires NVIDIA Video Codec SDK (separate license)
+# For PoC: using software decode via GStreamer, GPU for inference only
+RUN dnf install -y \
+      # GStreamer core
+      gstreamer1 \
+      gstreamer1-plugins-base \
+      gstreamer1-plugins-good \
+      gstreamer1-plugins-bad-free \
+      # Python bindings (PyGObject)
+      python3-gobject \
+      gobject-introspection \
+      gobject-introspection-devel \
+      cairo-gobject \
+      # Build tools
+      gcc \
+      python3-devel \
+      cairo-devel \
+      pkg-config && \
+    dnf clean all
+
+USER 1001
+
+# =============================================================================
+# Python dependencies
+# =============================================================================
+
+# Base image provides: Python 3.12, CUDA 12.9.1, PyTorch, numpy
+# Install additional requirements from public PyPI
+COPY requirements-container.txt ./requirements.txt
+RUN pip install --no-cache-dir \
+    --extra-index-url https://pypi.org/simple/ \
+    -r requirements.txt
+
+# =============================================================================
+# Install vLLM-Omni (from local checkout)
+# =============================================================================
+COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
+RUN pip install --no-cache-dir -e ./vllm-omni
+
+# =============================================================================
+# Install vllm_jepa package (VisionIOProcessor + models)
+# =============================================================================
+COPY --chown=1001:0 vllm_jepa/ ./vllm_jepa/
+RUN pip install --no-cache-dir -e ./vllm_jepa
+
+# =============================================================================
+# Application configuration
+# =============================================================================
+COPY --chown=1001:0 vllm_jepa/configs/ ./configs/
+
+# Volume mounts
+VOLUME /model
+VOLUME /input
+VOLUME /output
+
+RUN mkdir -p /input /output
+
+EXPOSE 8080
+
+# =============================================================================
+# Health check
+# =============================================================================
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+
+# =============================================================================
+# Entrypoint: vLLM-Omni API server with V-JEPA pipeline
+# =============================================================================
+ENV DEVICE=cuda
+ENV MODEL_PATH=/model
+ENV PIPELINE_CONFIG=/app/configs/pipeline.yaml
+ENV CUDA_VISIBLE_DEVICES=0
+
+ENTRYPOINT ["python", "-m", "vllm.entrypoints.openai.api_server"]
+CMD ["--model", "facebook/vjepa2-vitl-fpc16-256-ssv2", \
+     "--port", "8080", \
+     "--host", "0.0.0.0", \
+     "--device", "cuda"]

@@ -1,0 +1,115 @@
+# vLLM-Omni + VisionIOProcessor (CPU variant)
+#
+# Build: podman build -f Containerfile.cpu -t vllm-omni-jepa-cpu:latest .
+# Run:   podman run --rm -p 8080:8080 -v ./models:/model:ro vllm-omni-jepa-cpu:latest
+#
+# Base: Red Hat UBI9 with Python 3.12
+# Arch: x86_64, aarch64 (multi-arch)
+
+FROM registry.redhat.io/ubi9/python-312:latest
+
+WORKDIR /app
+
+# =============================================================================
+# System dependencies: GStreamer for video decode
+# =============================================================================
+USER root
+
+# Enable EPEL for additional GStreamer plugins
+# Package availability differs by architecture:
+#   x86_64: Full GStreamer + VA-API + PyGObject (hardware decode)
+#   aarch64: PyAV fallback only (system PyGObject is Python 3.9, not 3.12)
+RUN dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm && \
+    ARCH=$(uname -m) && \
+    # Common packages
+    dnf install -y \
+      gcc \
+      python3-devel \
+      pkg-config && \
+    # Architecture-specific: GStreamer only on x86_64 (PyGObject available)
+    if [ "$ARCH" = "x86_64" ]; then \
+      dnf install -y \
+        gstreamer1 \
+        gstreamer1-plugins-base \
+        gstreamer1-plugins-good \
+        gstreamer1-plugins-bad-free \
+        gstreamer1-plugins-ugly-free \
+        gstreamer1-vaapi \
+        libva \
+        libva-utils \
+        gobject-introspection \
+        gobject-introspection-devel \
+        cairo-devel || true; \
+    fi && \
+    dnf clean all
+
+USER 1001
+
+# =============================================================================
+# Python dependencies
+# =============================================================================
+
+# Install PyTorch CPU-only from official index
+# Note: RHOAI index torch has CUDA/MPI deps that break CPU-only builds
+RUN pip install --no-cache-dir \
+    --index-url https://download.pytorch.org/whl/cpu \
+    torch torchvision
+
+# Install PyGObject for GStreamer Python bindings (x86_64 only)
+# On aarch64, fall back to PyAV (no PyGObject devel packages available)
+RUN ARCH=$(uname -m) && \
+    if [ "$ARCH" = "x86_64" ]; then \
+      pip install --no-cache-dir PyGObject pycairo; \
+    else \
+      echo "Skipping PyGObject on $ARCH - using PyAV fallback"; \
+    fi
+
+# Copy and install application requirements
+COPY requirements-container.txt ./requirements.txt
+RUN pip install --no-cache-dir \
+    --extra-index-url https://pypi.org/simple/ \
+    -r requirements.txt
+
+# =============================================================================
+# Install vLLM-Omni (from local checkout)
+# =============================================================================
+COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
+RUN pip install --no-cache-dir -e ./vllm-omni
+
+# =============================================================================
+# Install vllm_jepa package (VisionIOProcessor + models)
+# =============================================================================
+COPY --chown=1001:0 vllm_jepa/ ./vllm_jepa/
+RUN pip install --no-cache-dir -e ./vllm_jepa
+
+# =============================================================================
+# Application configuration
+# =============================================================================
+COPY --chown=1001:0 vllm_jepa/configs/ ./configs/
+
+# Volume mounts
+VOLUME /model
+VOLUME /input
+VOLUME /output
+
+RUN mkdir -p /input /output
+
+EXPOSE 8080
+
+# =============================================================================
+# Health check
+# =============================================================================
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+
+# =============================================================================
+# Entrypoint: vLLM-Omni API server with V-JEPA pipeline
+# =============================================================================
+ENV DEVICE=cpu
+ENV MODEL_PATH=/model
+ENV PIPELINE_CONFIG=/app/configs/pipeline.yaml
+
+ENTRYPOINT ["python", "-m", "vllm.entrypoints.openai.api_server"]
+CMD ["--model", "facebook/vjepa2-vitl-fpc16-256-ssv2", \
+     "--port", "8080", \
+     "--host", "0.0.0.0"]

@@ -1,0 +1,136 @@
+# vLLM-Omni + VisionIOProcessor deployment
+#
+# Usage:
+#   CPU:   podman-compose --profile cpu up -d
+#   CUDA:  podman-compose --profile cuda up -d
+#   Full:  podman-compose --profile cuda --profile observability up -d
+#
+# Environment variables:
+#   MODEL_PATH:  Path to model cache (default: ./models)
+#   INPUT_PATH:  Path to input videos (default: ./input)
+#   OUTPUT_PATH: Path to output results (default: ./output)
+#   OTEL_ENDPOINT: OpenTelemetry collector endpoint
+
+services:
+  # ===========================================================================
+  # vLLM-Omni with V-JEPA (CUDA)
+  # ===========================================================================
+  vllm-omni-jepa-cuda:
+    profiles: [cuda]
+    image: quay.io/fzdarsky/vllm-omni-jepa-cuda:latest
+    build:
+      context: .
+      dockerfile: Containerfile.cuda
+    ports:
+      - "8080:8080"
+    volumes:
+      - ${MODEL_PATH:-./models}:/model:ro
+      - ${INPUT_PATH:-./input}:/input
+      - ${OUTPUT_PATH:-./output}:/output
+    environment:
+      - DEVICE=cuda
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-http://otel-collector:4317}
+      - CUDA_VISIBLE_DEVICES=0
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    depends_on:
+      - otel-collector
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  # ===========================================================================
+  # vLLM-Omni with V-JEPA (CPU)
+  # ===========================================================================
+  vllm-omni-jepa-cpu:
+    profiles: [cpu]
+    image: quay.io/fzdarsky/vllm-omni-jepa-cpu:latest
+    build:
+      context: .
+      dockerfile: Containerfile.cpu
+    ports:
+      - "8080:8080"
+    volumes:
+      - ${MODEL_PATH:-./models}:/model:ro
+      - ${INPUT_PATH:-./input}:/input
+      - ${OUTPUT_PATH:-./output}:/output
+    environment:
+      - DEVICE=cpu
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-http://otel-collector:4317}
+    depends_on:
+      - otel-collector
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # ===========================================================================
+  # Observability Stack
+  # ===========================================================================
+  otel-collector:
+    profiles: [cuda, cpu, observability]
+    image: otel/opentelemetry-collector:latest
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8888:8888"   # Prometheus metrics
+    volumes:
+      - ./configs/otel-collector.yaml:/etc/otel-collector-config.yaml:ro
+    command: ["--config=/etc/otel-collector-config.yaml"]
+
+  jaeger:
+    profiles: [observability]
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "14250:14250"  # gRPC
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./configs/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+
+  # ===========================================================================
+  # GPU Metrics (CUDA profile only)
+  # ===========================================================================
+  dcgm-exporter:
+    profiles: [gpu-metrics]
+    image: nvcr.io/nvidia/k8s/dcgm-exporter:3.3.5-3.4.0-ubuntu22.04
+    ports:
+      - "9400:9400"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  grafana-data:

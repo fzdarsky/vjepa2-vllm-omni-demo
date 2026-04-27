@@ -8,6 +8,7 @@ Research project exploring V-JEPA 2 integration with vLLM-Omni's multi-stage pip
 - `docs/diagrams/` — D2 architecture diagrams (see README.md for inventory)
 - `notes/` — Working notes (gitignored)
 - `vllm/`, `vllm-omni/`, `vjepa2-demo/` — Child repos (gitignored, cloned separately)
+- `facebook-vjepa2/` — Facebook's V-JEPA2 reference implementation (gitignored, for analysis)
 - `research` — Symlink to external research repo (gitignored)
 
 ## Key Decisions (Q1-Q5)
@@ -54,6 +55,27 @@ pytest tests/ -v
 ```
 
 **Note:** `pytest.ini` is pre-configured with `asyncio_mode = auto`.
+
+## Build Environment
+
+**Local (MacBook Pro M4 Pro, arm64):**
+- Podman Desktop installed
+- Build CPU images locally
+- Use `./build.sh cpu` or `./build.sh test-cpu`
+
+**Remote (lab-05, RHEL10 amd64):**
+- Available via SSH for native x86_64 builds
+- Required for CUDA images (NVIDIA GPU)
+- Use `./build.sh cuda` (auto-syncs and builds remotely)
+
+**Container registries:**
+- `registry.redhat.io` — Red Hat base images (requires login)
+- `quay.io/fzdarsky` — Built images
+
+**Long-running operations:**
+- Use `nohup` or `tmux`/`screen` to protect SSH sessions
+- Log output to file: `./build.sh cpu 2>&1 | tee build-cpu.log`
+- For background: `nohup ./build.sh cuda > build-cuda.log 2>&1 &`
 
 ## Key References
 
