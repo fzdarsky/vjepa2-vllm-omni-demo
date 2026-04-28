@@ -61,6 +61,15 @@ RUN pip install --no-cache-dir \
     -r requirements.txt
 
 # =============================================================================
+# Install vLLM (base package - required by vLLM-Omni)
+# =============================================================================
+# vLLM-Omni is layered on top of vLLM, importing from vllm.* modules
+# Install vllm first before vllm-omni (same version as vllm-omni's Dockerfile.cuda)
+RUN pip install --no-cache-dir \
+    --extra-index-url https://pypi.org/simple/ \
+    vllm==0.19.0
+
+# =============================================================================
 # Install vLLM-Omni (from local checkout)
 # =============================================================================
 COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
