@@ -18,18 +18,22 @@ USER root
 # GStreamer packages from RHEL repos
 # Note: NVDEC hardware decode requires NVIDIA Video Codec SDK (separate license)
 # For PoC: using software decode via GStreamer, GPU for inference only
+#
+# The base image uses Python 3.12 in a virtualenv (/opt/app-root).
+# System python3-gobject is for system Python 3.9 - we pip-install PyGObject instead.
+# The *-devel packages provide C headers/pkgconfig for building PyGObject from source.
 RUN dnf install -y \
       # GStreamer core
       gstreamer1 \
       gstreamer1-plugins-base \
       gstreamer1-plugins-good \
       gstreamer1-plugins-bad-free \
-      # Python bindings (PyGObject)
-      python3-gobject \
+      # C libraries + headers for building PyGObject
       gobject-introspection \
       gobject-introspection-devel \
       cairo-gobject \
-      # Build tools
+      cairo-gobject-devel \
+      # Build tools for pip install from source
       gcc \
       python3-devel \
       cairo-devel \
@@ -42,6 +46,13 @@ USER 1001
 # Python dependencies
 # =============================================================================
 
+# Install PyGObject for GStreamer Python bindings into the venv (Python 3.12)
+# Pin to 3.44.x which works with gobject-introspection-1.0 API (RHEL 9)
+# Newer PyGObject 3.46+ requires girepository-2.0 API which RHEL 9 doesn't ship
+RUN pip install --no-cache-dir \
+    --extra-index-url https://pypi.org/simple/ \
+    'PyGObject<3.46' pycairo
+
 # Base image provides: Python 3.12, CUDA 12.9.1, PyTorch, numpy
 # Install additional requirements from public PyPI
 COPY requirements-container.txt ./requirements.txt
@@ -53,13 +64,21 @@ RUN pip install --no-cache-dir \
 # Install vLLM-Omni (from local checkout)
 # =============================================================================
 COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
-RUN pip install --no-cache-dir -e ./vllm-omni
+
+# vllm-omni uses setuptools_scm which requires .git directory or pretend version
+# Since we copy without .git, provide a version to avoid InvalidVersion error
+# Use --extra-index-url for deps not in RHOAI index (e.g., resampy)
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir \
+    --extra-index-url https://pypi.org/simple/ \
+    -e ./vllm-omni
 
 # =============================================================================
 # Install vllm_jepa package (VisionIOProcessor + models)
 # =============================================================================
 COPY --chown=1001:0 vllm_jepa/ ./vllm_jepa/
-RUN pip install --no-cache-dir -e ./vllm_jepa
+RUN pip install --no-cache-dir \
+    --extra-index-url https://pypi.org/simple/ \
+    -e ./vllm_jepa
 
 # =============================================================================
 # Application configuration
