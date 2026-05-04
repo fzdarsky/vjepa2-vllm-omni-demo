@@ -82,17 +82,9 @@ RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir \
     -e ./vllm-omni
 
 # =============================================================================
-# Install vllm_jepa package (VisionIOProcessor + models)
+# Note: VisionIOProcessor and V-JEPA models are now part of vllm-omni
+# Pipeline config: vllm-omni/vllm_omni/model_executor/models/vjepa/pipeline.yaml
 # =============================================================================
-COPY --chown=1001:0 vllm_jepa/ ./vllm_jepa/
-RUN pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
-    -e ./vllm_jepa
-
-# =============================================================================
-# Application configuration
-# =============================================================================
-COPY --chown=1001:0 vllm_jepa/configs/ ./configs/
 
 # Volume mounts
 VOLUME /model
@@ -110,15 +102,27 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
 
 # =============================================================================
-# Entrypoint: vLLM-Omni API server with V-JEPA pipeline
+# Entrypoint: vLLM-Omni server with V-JEPA world model support
 # =============================================================================
-ENV DEVICE=cuda
-ENV MODEL_PATH=/model
-ENV PIPELINE_CONFIG=/app/configs/pipeline.yaml
+# Core settings
 ENV CUDA_VISIBLE_DEVICES=0
 
-ENTRYPOINT ["python", "-m", "vllm.entrypoints.openai.api_server"]
-CMD ["--model", "facebook/vjepa2-vitl-fpc16-256-ssv2", \
-     "--port", "8080", \
+# OpenTelemetry tracing (optional - set via environment)
+# Example: -e OTLP_TRACES_ENDPOINT=http://jaeger:4317
+ENV OTLP_TRACES_ENDPOINT=""
+ENV COLLECT_DETAILED_TRACES=""
+
+# Entrypoint script handles tracing env vars
+COPY --chown=1001:0 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+
+# Default: serve V-JEPA ViT-L model
+# Override with: podman run image serve <other-model> --omni --port 8080
+CMD ["serve", "facebook/vjepa2-vitl-fpc16-256-ssv2", \
+     "--omni", \
      "--host", "0.0.0.0", \
-     "--device", "cuda"]
+     "--port", "8080", \
+     "--trust-remote-code", \
+     "--enforce-eager"]
