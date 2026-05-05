@@ -77,6 +77,57 @@ pytest tests/ -v
 - Log output to file: `./build.sh cpu 2>&1 | tee build-cpu.log`
 - For background: `nohup ./build.sh cuda > build-cuda.log 2>&1 &`
 
+## Running the Server
+
+**Container (recommended):**
+
+```bash
+# Default model (ViT-L)
+podman run -p 8080:8080 vllm-omni-jepa-cuda
+
+# Different model
+podman run -p 8080:8080 vllm-omni-jepa-cuda \
+    serve facebook/vjepa2-vitg-fpc16-256-ssv2 --omni --host 0.0.0.0 --port 8080 --trust-remote-code --enforce-eager
+
+# With tracing
+podman run -p 8080:8080 \
+    -e OTLP_TRACES_ENDPOINT=http://jaeger:4317 \
+    vllm-omni-jepa-cuda
+```
+
+**Local development:**
+
+```bash
+vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 --omni --port 8080 --trust-remote-code --enforce-eager
+```
+
+## World Model API
+
+Session-based API at `/v1/world/session`. Model is fixed at server startup.
+
+```bash
+# Create session
+curl -X POST http://localhost:8080/v1/world/session \
+  -H "Content-Type: application/json" \
+  -d '{"source": {"type": "file", "uri": "file:///input/video.mp4"}}'
+
+# Stream predictions (SSE)
+curl -N http://localhost:8080/v1/world/session/{session_id}/predictions
+
+# Stop session
+curl -X DELETE http://localhost:8080/v1/world/session/{session_id}
+```
+
+## Tracing
+
+Uses OpenTelemetry with standard span names for latency measurement:
+
+- `input_receive`, `input_decode`, `input_preprocess`
+- `jepa_encode`, `jepa_predict`, `jepa_pool`
+- `output_postprocess`
+
+Enable via `--otlp-traces-endpoint` or `OTLP_TRACES_ENDPOINT` env var.
+
 ## Key References
 
 - `PLAN.md` — Full scope document with roadmap

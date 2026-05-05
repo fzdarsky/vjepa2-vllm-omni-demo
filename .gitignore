@@ -38,3 +38,6 @@ Thumbs.db
 
 # Generated diagram images (regenerate with: d2 --layout elk --theme 0 file.d2 file.png)
 docs/diagrams/*.png
+
+# Claude Code memory
+.claude/

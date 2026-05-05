@@ -1,15 +1,11 @@
-# vLLM-Omni + VisionIOProcessor deployment
+# vLLM-Omni + VisionIOProcessor deployment (pre-built images)
+#
+# Build images first: ./build.sh cpu  or  ./build.sh cuda
 #
 # Usage:
 #   CPU:   podman-compose --profile cpu up -d
 #   CUDA:  podman-compose --profile cuda up -d
 #   Full:  podman-compose --profile cuda --profile observability up -d
-#
-# Environment variables:
-#   MODEL_PATH:  Path to model cache (default: ./models)
-#   INPUT_PATH:  Path to input videos (default: ./input)
-#   OUTPUT_PATH: Path to output results (default: ./output)
-#   OTEL_ENDPOINT: OpenTelemetry collector endpoint
 
 services:
   # ===========================================================================
@@ -18,9 +14,6 @@ services:
   vllm-omni-jepa-cuda:
     profiles: [cuda]
     image: quay.io/fzdarsky/vllm-omni-jepa-cuda:latest
-    build:
-      context: .
-      dockerfile: Containerfile.cuda
     ports:
       - "8080:8080"
     volumes:
@@ -31,13 +24,8 @@ services:
       - DEVICE=cuda
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_ENDPOINT:-http://otel-collector:4317}
       - CUDA_VISIBLE_DEVICES=0
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    devices:
+      - nvidia.com/gpu=all
     depends_on:
       - otel-collector
     healthcheck:
@@ -53,9 +41,6 @@ services:
   vllm-omni-jepa-cpu:
     profiles: [cpu]
     image: quay.io/fzdarsky/vllm-omni-jepa-cpu:latest
-    build:
-      context: .
-      dockerfile: Containerfile.cpu
     ports:
       - "8080:8080"
     volumes:
@@ -79,7 +64,7 @@ services:
   # ===========================================================================
   otel-collector:
     profiles: [cuda, cpu, observability]
-    image: otel/opentelemetry-collector:latest
+    image: docker.io/otel/opentelemetry-collector:latest
     ports:
       - "4317:4317"   # OTLP gRPC
       - "4318:4318"   # OTLP HTTP
@@ -90,7 +75,7 @@ services:
 
   jaeger:
     profiles: [observability]
-    image: jaegertracing/all-in-one:latest
+    image: docker.io/jaegertracing/all-in-one:latest
     ports:
       - "16686:16686"  # Jaeger UI
       - "14250:14250"  # gRPC
@@ -99,7 +84,7 @@ services:
 
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:latest
+    image: docker.io/prom/prometheus:latest
     ports:
       - "9090:9090"
     volumes:
@@ -107,7 +92,7 @@ services:
 
   grafana:
     profiles: [observability]
-    image: grafana/grafana:latest
+    image: docker.io/grafana/grafana:latest
     ports:
       - "3000:3000"
     environment:
@@ -124,13 +109,8 @@ services:
     image: nvcr.io/nvidia/k8s/dcgm-exporter:3.3.5-3.4.0-ubuntu22.04
     ports:
       - "9400:9400"
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    devices:
+      - nvidia.com/gpu=all
 
 volumes:
   grafana-data:
