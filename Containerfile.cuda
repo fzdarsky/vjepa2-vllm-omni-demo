@@ -56,7 +56,8 @@ ARG RH_AI_INDEX=https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-u
 
 # Web serving and utilities from Red Hat
 # Note: Some may already be in base image - pip will skip if satisfied
-RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+# Note: --timeout 600 needed for large wheels over slow Red Hat CDN
+RUN pip install --no-cache-dir --timeout 600 --index-url ${RH_AI_INDEX} \
     'fastapi>=0.115.0' \
     'uvicorn>=0.34.0' \
     'websockets>=14.0' \
@@ -90,8 +91,10 @@ RUN pip install --no-cache-dir --index-url https://pypi.org/simple/ \
 COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
 
 # vllm-omni uses setuptools_scm which requires .git directory or pretend version
-# Dependencies already installed above from Red Hat index and base image
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir --no-deps \
+# Most deps already installed from Red Hat/base image; remaining (aenum, resampy, etc.) from PyPI
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir --timeout 600 \
+    --index-url ${RH_AI_INDEX} \
+    --extra-index-url https://pypi.org/simple/ \
     -e ./vllm-omni
 
 # =============================================================================

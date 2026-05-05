@@ -15,33 +15,43 @@ WORKDIR /app
 # =============================================================================
 USER root
 
-# Enable EPEL for additional GStreamer plugins
-# Package availability differs by architecture:
-#   x86_64: Full GStreamer + VA-API + PyGObject (hardware decode)
-#   aarch64: PyAV fallback only (system PyGObject is Python 3.9, not 3.12)
+# Enable EPEL and install system dependencies
+# Note: GStreamer/PyGObject skipped - using PyAV for video processing
+#
+# Architecture support:
+#   x86_64: Fully supported (on subscribed RHEL host with openmpi in repos)
+#   aarch64: UNSUPPORTED - OpenMPI not in UBI9, requires subscribed RHEL host
+#            Build will succeed but vLLM import will fail at runtime on UBI9
+#
+# Red Hat PyTorch/NumPy wheels link against system libraries (not bundled).
+# Required runtime dependencies discovered through iterative testing:
+# - openmpi: libmpi_cxx.so.40 for PyTorch distributed
+# - openblas-openmp: libopenblaso.so.0 for PyTorch
+# - openblas-threads: libopenblasp.so.0 for NumPy
+# - zeromq: libzmq.so.5 for vLLM distributed (pyzmq)
+# - openjpeg2: libopenjp2.so.7 for Pillow JPEG2000
+# - libjpeg-turbo, libpng, libtiff, libwebp: Pillow image format support
+# - libsndfile: Audio file I/O for soundfile/transformers
 RUN dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm && \
-    ARCH=$(uname -m) && \
-    # Common packages
     dnf install -y \
       gcc \
       python3-devel \
-      pkg-config && \
-    # Architecture-specific: GStreamer only on x86_64 (PyGObject available)
-    if [ "$ARCH" = "x86_64" ]; then \
-      dnf install -y \
-        gstreamer1 \
-        gstreamer1-plugins-base \
-        gstreamer1-plugins-good \
-        gstreamer1-plugins-bad-free \
-        gstreamer1-plugins-ugly-free \
-        gstreamer1-vaapi \
-        libva \
-        libva-utils \
-        gobject-introspection \
-        gobject-introspection-devel \
-        cairo-devel || true; \
-    fi && \
+      pkg-config \
+      openmpi \
+      openblas-openmp \
+      openblas-threads \
+      zeromq \
+      openjpeg2 \
+      libjpeg-turbo \
+      libpng \
+      libtiff \
+      libwebp \
+      libsndfile && \
     dnf clean all
+
+# Set up OpenMPI environment (required for Red Hat PyTorch)
+ENV LD_LIBRARY_PATH="/usr/lib64/openmpi/lib:${LD_LIBRARY_PATH}"
+ENV PATH="/usr/lib64/openmpi/bin:${PATH}"
 
 USER 1001
 
@@ -49,21 +59,24 @@ USER 1001
 # Python dependencies - RED HAT TRUSTED CONTENT
 # =============================================================================
 # Source: https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-ubi9/simple/
-# All packages below are available from Red Hat for both x86_64 and aarch64
+# Note: Red Hat PyTorch on aarch64 requires MPI libs not in UBI9, so we use
+# official PyTorch CPU wheels for aarch64 (tainted).
 
 ARG RH_AI_INDEX=https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-ubi9/simple/
 
-# Core ML stack from Red Hat
-RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
-    'torch>=2.10.0' \
-    'torchvision>=0.25.0' \
+# Note: PyTorch is installed as a dependency of vLLM from Red Hat index.
+# On aarch64, Red Hat PyTorch requires OpenMPI (installed above).
+
+# Core ML stack from Red Hat (vLLM, transformers, etc.)
+# Note: --timeout 600 needed for large wheels over slow Red Hat CDN
+RUN pip install --no-cache-dir --timeout 600 --index-url ${RH_AI_INDEX} \
     'vllm>=0.18.0' \
     'transformers>=4.53.0' \
     'pillow>=11.0' \
     'numpy>=2.0'
 
 # Web serving from Red Hat
-RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+RUN pip install --no-cache-dir --timeout 600 --index-url ${RH_AI_INDEX} \
     'fastapi>=0.115.0' \
     'uvicorn>=0.34.0' \
     'websockets>=14.0' \
@@ -71,7 +84,7 @@ RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
     'aiofiles>=23.0.0'
 
 # Video processing from Red Hat
-RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+RUN pip install --no-cache-dir --timeout 600 --index-url ${RH_AI_INDEX} \
     'av>=13.1.0'
 
 # =============================================================================
@@ -88,15 +101,11 @@ RUN pip install --no-cache-dir --index-url https://pypi.org/simple/ \
     'opentelemetry-instrumentation-fastapi>=0.41b0' \
     'python-multipart>=0.0.20'
 
-# PyGObject for GStreamer Python bindings (x86_64 only, from PyPI)
-# TAINTED: PyGObject/pycairo not in Red Hat index
-# On aarch64, fall back to PyAV (no PyGObject devel packages available)
-RUN ARCH=$(uname -m) && \
-    if [ "$ARCH" = "x86_64" ]; then \
-      pip install --no-cache-dir --index-url https://pypi.org/simple/ PyGObject pycairo; \
-    else \
-      echo "Skipping PyGObject on $ARCH - using PyAV fallback"; \
-    fi
+# PyGObject/pycairo for GStreamer Python bindings
+# SKIPPED: Requires cairo-devel which isn't reliably available across all UBI9 environments
+# Using PyAV fallback for video processing (installed via av package above)
+# TODO: Enable PyGObject when RHEL subscription provides cairo-devel
+RUN echo "Using PyAV fallback for video processing (GStreamer bindings skipped)"
 
 # =============================================================================
 # Install vLLM-Omni (from local checkout)
@@ -104,8 +113,10 @@ RUN ARCH=$(uname -m) && \
 COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
 
 # vllm-omni uses setuptools_scm which requires .git directory or pretend version
-# Dependencies already installed above from Red Hat index
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir --no-deps \
+# Most deps already installed from Red Hat; remaining (aenum, resampy, etc.) from PyPI
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir --timeout 600 \
+    --index-url ${RH_AI_INDEX} \
+    --extra-index-url https://pypi.org/simple/ \
     -e ./vllm-omni
 
 # =============================================================================
