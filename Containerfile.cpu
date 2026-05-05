@@ -46,38 +46,57 @@ RUN dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.n
 USER 1001
 
 # =============================================================================
-# Python dependencies
+# Python dependencies - RED HAT TRUSTED CONTENT
 # =============================================================================
+# Source: https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-ubi9/simple/
+# All packages below are available from Red Hat for both x86_64 and aarch64
 
-# Install PyTorch CPU-only from official index
-# Note: RHOAI index torch has CUDA/MPI deps that break CPU-only builds
-RUN pip install --no-cache-dir \
-    --index-url https://download.pytorch.org/whl/cpu \
-    torch torchvision
+ARG RH_AI_INDEX=https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-ubi9/simple/
 
-# Install PyGObject for GStreamer Python bindings (x86_64 only)
+# Core ML stack from Red Hat
+RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+    'torch>=2.10.0' \
+    'torchvision>=0.25.0' \
+    'vllm>=0.18.0' \
+    'transformers>=4.53.0' \
+    'pillow>=11.0' \
+    'numpy>=2.0'
+
+# Web serving from Red Hat
+RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+    'fastapi>=0.115.0' \
+    'uvicorn>=0.34.0' \
+    'websockets>=14.0' \
+    'pyyaml>=6.0' \
+    'aiofiles>=23.0.0'
+
+# Video processing from Red Hat
+RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+    'av>=13.1.0'
+
+# =============================================================================
+# Python dependencies - TAINTED (PyPI)
+# =============================================================================
+# These packages are NOT YET available from Red Hat's index.
+# TODO: Check periodically and move to Red Hat section when available.
+# Last checked: 2026-05-05
+
+RUN pip install --no-cache-dir --index-url https://pypi.org/simple/ \
+    'opentelemetry-api>=1.20.0' \
+    'opentelemetry-sdk>=1.20.0' \
+    'opentelemetry-exporter-otlp>=1.20.0' \
+    'opentelemetry-instrumentation-fastapi>=0.41b0' \
+    'python-multipart>=0.0.20'
+
+# PyGObject for GStreamer Python bindings (x86_64 only, from PyPI)
+# TAINTED: PyGObject/pycairo not in Red Hat index
 # On aarch64, fall back to PyAV (no PyGObject devel packages available)
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "x86_64" ]; then \
-      pip install --no-cache-dir PyGObject pycairo; \
+      pip install --no-cache-dir --index-url https://pypi.org/simple/ PyGObject pycairo; \
     else \
       echo "Skipping PyGObject on $ARCH - using PyAV fallback"; \
     fi
-
-# Copy and install application requirements
-COPY requirements-container.txt ./requirements.txt
-RUN pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
-    -r requirements.txt
-
-# =============================================================================
-# Install vLLM (base package - required by vLLM-Omni)
-# =============================================================================
-# vLLM-Omni is layered on top of vLLM, importing from vllm.* modules
-# Note: CPU-only vllm may have limited functionality
-RUN pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
-    vllm==0.19.0
 
 # =============================================================================
 # Install vLLM-Omni (from local checkout)
@@ -85,8 +104,8 @@ RUN pip install --no-cache-dir \
 COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
 
 # vllm-omni uses setuptools_scm which requires .git directory or pretend version
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
+# Dependencies already installed above from Red Hat index
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir --no-deps \
     -e ./vllm-omni
 
 # =============================================================================

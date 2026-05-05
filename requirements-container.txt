@@ -1,40 +1,45 @@
 # vLLM-Omni + VisionIOProcessor container dependencies
 #
-# Note: torch is installed separately:
-#   - CPU: from RHOAI index (torch==2.10.0)
-#   - CUDA: pre-installed in base image
+# NOTE: This file is for REFERENCE ONLY.
+# Container builds use explicit pip install commands in Containerfile.cpu/Containerfile.cuda
+# to separate Red Hat trusted content from tainted PyPI packages.
 #
-# Note: PyGObject (gi) is installed via system packages (python3-gobject)
-#       for proper GStreamer integration with typelib bindings
-
-# Core inference
-transformers>=4.53.0
-pillow>=11.0
-numpy>=2.0
-
-# Video processing (fallback when GStreamer not available)
-av>=13.1.0
-
-# Web serving
-fastapi>=0.115.0
-uvicorn[standard]>=0.34.0
-python-multipart>=0.0.20
-websockets>=14.0
-
-# Configuration
-pyyaml>=6.0
-
-# Observability (JWMSP tracing)
-opentelemetry-api>=1.20.0
-opentelemetry-sdk>=1.20.0
-opentelemetry-exporter-otlp>=1.20.0
-opentelemetry-instrumentation-fastapi>=0.41b0
-
-# Async utilities
-aiofiles>=23.0.0
-
-# PyGObject (GStreamer Python bindings)
-# Note: This is a fallback - prefer system python3-gobject for full typelib support
-# Uncomment only if system package not available:
-# PyGObject>=3.46.0
-# pycairo>=1.25.0
+# See Containerfile.cpu for the authoritative package list and sources.
+#
+# =============================================================================
+# RED HAT TRUSTED CONTENT (packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-ubi9)
+# =============================================================================
+# Core ML:
+#   torch>=2.10.0
+#   torchvision>=0.25.0
+#   vllm>=0.18.0
+#   transformers>=4.53.0
+#   pillow>=11.0
+#   numpy>=2.0
+#
+# Web serving:
+#   fastapi>=0.115.0
+#   uvicorn>=0.34.0
+#   websockets>=14.0
+#   pyyaml>=6.0
+#   aiofiles>=23.0.0
+#
+# Video processing:
+#   av>=13.1.0
+#
+# =============================================================================
+# TAINTED (PyPI) - Not yet available from Red Hat
+# Last checked: 2026-05-05
+# =============================================================================
+# Observability:
+#   opentelemetry-api>=1.20.0
+#   opentelemetry-sdk>=1.20.0
+#   opentelemetry-exporter-otlp>=1.20.0
+#   opentelemetry-instrumentation-fastapi>=0.41b0
+#
+# Web utilities:
+#   python-multipart>=0.0.20
+#
+# GStreamer bindings (x86_64 only):
+#   PyGObject>=3.46.0
+#   pycairo>=1.25.0

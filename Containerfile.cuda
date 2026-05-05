@@ -3,10 +3,18 @@
 # Build: podman build -f Containerfile.cuda -t vllm-omni-jepa-cuda:latest .
 # Run:   podman run --rm -p 8080:8080 --device nvidia.com/gpu=all -v ./models:/model:ro vllm-omni-jepa-cuda:latest
 #
-# Base: Red Hat RHOAI Pipeline Runtime with CUDA 12.9.1 + PyTorch
+# Base: Red Hat AI Inference Server (vLLM CUDA) - includes vLLM with CUDA support
 # Arch: x86_64 only (NVIDIA GPU required)
+#
+# Supply Chain:
+#   - Base image: Red Hat (registry.redhat.io/rhaiis/vllm-cuda-rhel9)
+#   - Python packages: Red Hat index where available (packages.redhat.com)
+#   - Tainted (PyPI): opentelemetry-*, python-multipart, PyGObject
+#
+# Note: Unlike CPU variant, we use Red Hat's vLLM CUDA image as base,
+# which provides vLLM with CUDA support pre-installed.
 
-FROM registry.redhat.io/rhoai/odh-pipeline-runtime-pytorch-cuda-py312-rhel9:v3.4.0-ea.1
+FROM registry.redhat.io/rhaiis/vllm-cuda-rhel9:3.3.0
 
 WORKDIR /app
 
@@ -18,10 +26,6 @@ USER root
 # GStreamer packages from RHEL repos
 # Note: NVDEC hardware decode requires NVIDIA Video Codec SDK (separate license)
 # For PoC: using software decode via GStreamer, GPU for inference only
-#
-# The base image uses Python 3.12 in a virtualenv (/opt/app-root).
-# System python3-gobject is for system Python 3.9 - we pip-install PyGObject instead.
-# The *-devel packages provide C headers/pkgconfig for building PyGObject from source.
 RUN dnf install -y \
       # GStreamer core
       gstreamer1 \
@@ -43,31 +47,42 @@ RUN dnf install -y \
 USER 1001
 
 # =============================================================================
-# Python dependencies
+# Python dependencies - RED HAT TRUSTED CONTENT
 # =============================================================================
+# Base image already provides: vLLM, PyTorch (CUDA), transformers, etc.
+# We install additional packages from Red Hat where available
 
-# Install PyGObject for GStreamer Python bindings into the venv (Python 3.12)
+ARG RH_AI_INDEX=https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.4/cpu-ubi9/simple/
+
+# Web serving and utilities from Red Hat
+# Note: Some may already be in base image - pip will skip if satisfied
+RUN pip install --no-cache-dir --index-url ${RH_AI_INDEX} \
+    'fastapi>=0.115.0' \
+    'uvicorn>=0.34.0' \
+    'websockets>=14.0' \
+    'pyyaml>=6.0' \
+    'aiofiles>=23.0.0' \
+    'av>=13.1.0'
+
+# =============================================================================
+# Python dependencies - TAINTED (PyPI)
+# =============================================================================
+# These packages are NOT YET available from Red Hat's index.
+# TODO: Check periodically and move to Red Hat section when available.
+# Last checked: 2026-05-05
+
+RUN pip install --no-cache-dir --index-url https://pypi.org/simple/ \
+    'opentelemetry-api>=1.20.0' \
+    'opentelemetry-sdk>=1.20.0' \
+    'opentelemetry-exporter-otlp>=1.20.0' \
+    'opentelemetry-instrumentation-fastapi>=0.41b0' \
+    'python-multipart>=0.0.20'
+
+# PyGObject for GStreamer Python bindings (from PyPI)
+# TAINTED: PyGObject/pycairo not in Red Hat index
 # Pin to 3.44.x which works with gobject-introspection-1.0 API (RHEL 9)
-# Newer PyGObject 3.46+ requires girepository-2.0 API which RHEL 9 doesn't ship
-RUN pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
+RUN pip install --no-cache-dir --index-url https://pypi.org/simple/ \
     'PyGObject<3.46' pycairo
-
-# Base image provides: Python 3.12, CUDA 12.9.1, PyTorch, numpy
-# Install additional requirements from public PyPI
-COPY requirements-container.txt ./requirements.txt
-RUN pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
-    -r requirements.txt
-
-# =============================================================================
-# Install vLLM (base package - required by vLLM-Omni)
-# =============================================================================
-# vLLM-Omni is layered on top of vLLM, importing from vllm.* modules
-# Install vllm first before vllm-omni (same version as vllm-omni's Dockerfile.cuda)
-RUN pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
-    vllm==0.19.0
 
 # =============================================================================
 # Install vLLM-Omni (from local checkout)
@@ -75,10 +90,8 @@ RUN pip install --no-cache-dir \
 COPY --chown=1001:0 vllm-omni/ ./vllm-omni/
 
 # vllm-omni uses setuptools_scm which requires .git directory or pretend version
-# Since we copy without .git, provide a version to avoid InvalidVersion error
-# Use --extra-index-url for deps not in RHOAI index (e.g., resampy)
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir \
-    --extra-index-url https://pypi.org/simple/ \
+# Dependencies already installed above from Red Hat index and base image
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 pip install --no-cache-dir --no-deps \
     -e ./vllm-omni
 
 # =============================================================================
