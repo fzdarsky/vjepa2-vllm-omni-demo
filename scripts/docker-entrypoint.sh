@@ -5,6 +5,7 @@
 # All arguments are passed to `vllm` command.
 #
 # Environment variables:
+#   VLLM_TARGET_DEVICE      - Device type: "cuda" or "cpu" (default: auto-detect)
 #   OTLP_TRACES_ENDPOINT    - If set, enables tracing to this endpoint
 #   COLLECT_DETAILED_TRACES - Optional: "model", "worker", or "all"
 #
@@ -37,9 +38,19 @@ if [ $# -eq 0 ]; then
 fi
 
 # Insert tracing args after 'serve' command if present
-if [ "$1" = "serve" ] && [ -n "$TRACING_ARGS" ]; then
-    shift  # Remove 'serve'
-    exec vllm serve "$@" $TRACING_ARGS
+# CPU mode requires a wrapper to force CPU platform detection
+if [ "$VLLM_TARGET_DEVICE" = "cpu" ]; then
+    if [ "$1" = "serve" ] && [ -n "$TRACING_ARGS" ]; then
+        shift  # Remove 'serve'
+        exec python3 /usr/local/bin/vllm-cpu-wrapper.py serve "$@" $TRACING_ARGS
+    else
+        exec python3 /usr/local/bin/vllm-cpu-wrapper.py "$@"
+    fi
 else
-    exec vllm "$@" $TRACING_ARGS
+    if [ "$1" = "serve" ] && [ -n "$TRACING_ARGS" ]; then
+        shift  # Remove 'serve'
+        exec vllm serve "$@" $TRACING_ARGS
+    else
+        exec vllm "$@"
+    fi
 fi
