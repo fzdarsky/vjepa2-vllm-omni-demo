@@ -1,0 +1,12 @@
+FROM registry.access.redhat.com/ubi9/nginx-124:latest
+
+# Copy nginx config
+COPY nginx.conf "${NGINX_CONF_PATH}"
+
+# Copy static files
+COPY static/ "${NGINX_APP_ROOT}/src/"
+
+# Expose port
+EXPOSE 8080
+
+CMD ["nginx", "-g", "daemon off;"]
