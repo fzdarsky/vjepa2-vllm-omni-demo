@@ -10,11 +10,39 @@
 <body x-data="app()" x-init="init()">
     <header>
         <h1>V-JEPA Action Recognition</h1>
-        <div class="status" :class="{ connected: serverReady }">
-            <span class="dot"></span>
-            <span x-text="serverReady ? 'Ready' : 'Connecting...'"></span>
+        <div class="header-right">
+            <button class="config-toggle" @click="showConfig = !showConfig" title="Settings">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+            </button>
+            <div class="status" :class="{ connected: serverReady }">
+                <span class="dot"></span>
+                <span x-text="serverReady ? 'Ready' : 'Connecting...'"></span>
+            </div>
         </div>
     </header>
+
+    <!-- Status message bar -->
+    <div class="status-bar" x-show="statusMessage" x-transition :class="'status-' + statusType">
+        <span x-text="statusMessage"></span>
+        <button class="status-close" @click="clearStatus()">&times;</button>
+    </div>
+
+    <!-- Configuration panel -->
+    <div class="config-panel" x-show="showConfig" x-transition @click.outside="showConfig = false">
+        <h3>Model Configuration</h3>
+        <div class="config-field">
+            <label for="numFrames">Frames per clip</label>
+            <input type="number" id="numFrames" x-model.number="config.numFrames" min="4" max="32" :disabled="sessionId !== null">
+        </div>
+        <div class="config-field">
+            <label for="stride">Frame stride</label>
+            <input type="number" id="stride" x-model.number="config.stride" min="1" max="16" :disabled="sessionId !== null">
+        </div>
+        <p class="config-note" x-show="sessionId">Stop current session to change settings</p>
+    </div>
 
     <main>
         <!-- Input tabs -->
@@ -105,13 +133,13 @@
             <section class="predictions-panel">
                 <h2>Predictions</h2>
                 <div class="predictions-list" x-ref="predictionsList">
-                    <template x-for="pred in predictions" :key="pred.timestamp_ns">
+                    <template x-for="pred in predictions" :key="pred.timestamp_ns || Math.random()">
                         <div class="prediction-item">
                             <div class="prediction-meta">
-                                <span class="frames">Frames <span x-text="pred.frames[0]"></span>-<span x-text="pred.frames[1]"></span></span>
+                                <span class="frames">Frames <span x-text="formatFrameRange(pred)"></span></span>
                             </div>
                             <div class="prediction-labels">
-                                <template x-for="label in pred.labels.slice(0, 5)" :key="label.label">
+                                <template x-for="label in (pred.labels || []).slice(0, 5)" :key="label.label">
                                     <div class="label-row">
                                         <span class="label-name" x-text="label.label"></span>
                                         <div class="label-bar">

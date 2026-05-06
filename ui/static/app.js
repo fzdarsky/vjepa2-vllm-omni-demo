@@ -29,6 +29,18 @@ function app() {
         cameraTransport: null,
         cameraSupported: false,
 
+        // Status and error handling
+        statusMessage: '',
+        statusType: 'info', // 'info', 'success', 'error', 'warning'
+        isConnecting: false,
+
+        // Configuration
+        config: {
+            numFrames: 16,
+            stride: 8
+        },
+        showConfig: false,
+
         // Predictions
         predictions: [],
         maxPredictions: 50,
@@ -52,10 +64,42 @@ function app() {
         async checkServerHealth() {
             try {
                 const response = await fetch('/api/health');
+                const wasReady = this.serverReady;
                 this.serverReady = response.ok;
+
+                // Show reconnection message
+                if (!wasReady && this.serverReady) {
+                    this.setStatus('Server connected', 'success', 3000);
+                }
             } catch (e) {
+                if (this.serverReady) {
+                    this.setStatus('Server connection lost', 'error');
+                }
                 this.serverReady = false;
             }
+        },
+
+        /**
+         * Set status message with optional auto-clear
+         */
+        setStatus(message, type = 'info', autoClearMs = 0) {
+            this.statusMessage = message;
+            this.statusType = type;
+
+            if (autoClearMs > 0) {
+                setTimeout(() => {
+                    if (this.statusMessage === message) {
+                        this.statusMessage = '';
+                    }
+                }, autoClearMs);
+            }
+        },
+
+        /**
+         * Clear status message
+         */
+        clearStatus() {
+            this.statusMessage = '';
         },
 
         /**
@@ -84,13 +128,21 @@ function app() {
          */
         async uploadFile(file) {
             if (!file.type.startsWith('video/')) {
-                alert('Please select a video file');
+                this.setStatus('Please select a video file', 'error', 5000);
+                return;
+            }
+
+            // Check file size (500MB limit from nginx)
+            const maxSize = 500 * 1024 * 1024;
+            if (file.size > maxSize) {
+                this.setStatus('File too large (max 500MB)', 'error', 5000);
                 return;
             }
 
             this.uploading = true;
             this.uploadProgress = 0;
             this.predictions = [];
+            this.setStatus(`Uploading ${file.name}...`, 'info');
 
             try {
                 // Upload the file
@@ -103,6 +155,7 @@ function app() {
                 xhr.upload.addEventListener('progress', (e) => {
                     if (e.lengthComputable) {
                         this.uploadProgress = Math.round((e.loaded / e.total) * 100);
+                        this.setStatus(`Uploading ${file.name}... ${this.uploadProgress}%`, 'info');
                     }
                 });
 
@@ -112,13 +165,22 @@ function app() {
                         if (xhr.status >= 200 && xhr.status < 300) {
                             resolve(JSON.parse(xhr.responseText));
                         } else {
-                            reject(new Error(`Upload failed: ${xhr.status}`));
+                            let errorMsg = `Upload failed: ${xhr.status}`;
+                            try {
+                                const errData = JSON.parse(xhr.responseText);
+                                errorMsg = errData.detail || errorMsg;
+                            } catch (e) { /* ignore */ }
+                            reject(new Error(errorMsg));
                         }
                     };
-                    xhr.onerror = () => reject(new Error('Upload failed'));
+                    xhr.onerror = () => reject(new Error('Network error during upload'));
+                    xhr.ontimeout = () => reject(new Error('Upload timed out'));
                     xhr.open('POST', '/api/v1/world/upload');
+                    xhr.timeout = 300000; // 5 minute timeout
                     xhr.send(formData);
                 });
+
+                this.setStatus('Starting inference session...', 'info');
 
                 // Create session with the uploaded file
                 await this.createSession({
@@ -126,9 +188,11 @@ function app() {
                     uri: uploadResponse.uri
                 });
 
+                this.setStatus('Processing video...', 'success');
+
             } catch (error) {
                 console.error('Upload error:', error);
-                alert('Failed to upload file: ' + error.message);
+                this.setStatus(error.message, 'error', 10000);
             } finally {
                 this.uploading = false;
             }
@@ -138,18 +202,32 @@ function app() {
          * Connect to an RTSP stream
          */
         async connectRtsp() {
-            if (!this.rtspUrl) return;
+            if (!this.rtspUrl) {
+                this.setStatus('Please enter an RTSP URL', 'warning', 3000);
+                return;
+            }
+
+            // Basic URL validation
+            if (!this.rtspUrl.startsWith('rtsp://')) {
+                this.setStatus('URL must start with rtsp://', 'error', 5000);
+                return;
+            }
 
             this.predictions = [];
+            this.isConnecting = true;
+            this.setStatus('Connecting to RTSP stream...', 'info');
 
             try {
                 await this.createSession({
                     type: 'rtsp',
                     uri: this.rtspUrl
                 });
+                this.setStatus('Connected to RTSP stream', 'success', 3000);
             } catch (error) {
                 console.error('RTSP connection error:', error);
-                alert('Failed to connect to RTSP stream: ' + error.message);
+                this.setStatus('RTSP connection failed: ' + error.message, 'error', 10000);
+            } finally {
+                this.isConnecting = false;
             }
         },
 
@@ -162,19 +240,32 @@ function app() {
                 headers: {
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({ source })
+                body: JSON.stringify({
+                    source,
+                    config: {
+                        num_frames: this.config.numFrames,
+                        stride: this.config.stride
+                    }
+                })
             });
 
             if (!response.ok) {
-                const error = await response.json();
-                throw new Error(error.detail || 'Failed to create session');
+                let errorMsg = 'Failed to create session';
+                try {
+                    const error = await response.json();
+                    errorMsg = error.detail || errorMsg;
+                } catch (e) { /* ignore */ }
+                throw new Error(errorMsg);
             }
 
             const data = await response.json();
             this.sessionId = data.session_id;
 
+            // Return the response data (used by camera for moq_endpoint)
             // Start listening for predictions
             this.startPredictionStream();
+
+            return data;
         },
 
         /**
@@ -191,10 +282,31 @@ function app() {
             const url = `/api/v1/world/session/${this.sessionId}/predictions`;
             this.eventSource = new EventSource(url);
 
+            this.eventSource.onopen = () => {
+                this.setStatus('Receiving predictions...', 'success', 3000);
+            };
+
             this.eventSource.onmessage = (event) => {
                 try {
-                    const prediction = JSON.parse(event.data);
-                    this.addPrediction(prediction);
+                    const data = JSON.parse(event.data);
+
+                    // Handle different event types
+                    if (data.status === 'ended') {
+                        this.setStatus('Processing complete', 'success', 5000);
+                        this.eventSource.close();
+                        this.eventSource = null;
+                        this.sessionId = null;
+                        return;
+                    }
+
+                    if (data.error) {
+                        this.setStatus('Error: ' + data.error, 'error', 10000);
+                        return;
+                    }
+
+                    if (data.prediction) {
+                        this.addPrediction(data.prediction);
+                    }
                 } catch (e) {
                     console.error('Failed to parse prediction:', e);
                 }
@@ -202,9 +314,13 @@ function app() {
 
             this.eventSource.onerror = (error) => {
                 console.error('SSE error:', error);
-                // Check if session ended normally
+
                 if (this.eventSource.readyState === EventSource.CLOSED) {
+                    // Session ended
+                    this.setStatus('Session ended', 'info', 3000);
                     this.sessionId = null;
+                } else if (this.eventSource.readyState === EventSource.CONNECTING) {
+                    this.setStatus('Reconnecting to prediction stream...', 'warning');
                 }
             };
         },
@@ -235,11 +351,13 @@ function app() {
          */
         async startCamera() {
             if (!this.cameraSupported) {
-                alert('Camera streaming requires Chrome 114+ with WebCodecs support');
+                this.setStatus('Camera requires Chrome 114+ with WebCodecs', 'error', 10000);
                 return;
             }
 
             this.predictions = [];
+            this.isConnecting = true;
+            this.setStatus('Requesting camera access...', 'info');
 
             try {
                 // Get camera stream
@@ -252,15 +370,28 @@ function app() {
                     audio: false
                 });
 
+                this.setStatus('Creating streaming session...', 'info');
+
                 // Create MOQ session to get WebTransport endpoint
                 const response = await fetch('/api/v1/world/session', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ source: { type: 'moq' } })
+                    body: JSON.stringify({
+                        source: { type: 'moq' },
+                        config: {
+                            num_frames: this.config.numFrames,
+                            stride: this.config.stride
+                        }
+                    })
                 });
 
                 if (!response.ok) {
-                    throw new Error('Failed to create camera session');
+                    let errorMsg = 'Failed to create camera session';
+                    try {
+                        const errData = await response.json();
+                        errorMsg = errData.detail || errorMsg;
+                    } catch (e) { /* ignore */ }
+                    throw new Error(errorMsg);
                 }
 
                 const data = await response.json();
@@ -271,6 +402,8 @@ function app() {
                     throw new Error('Server did not return MoQ endpoint');
                 }
 
+                this.setStatus('Connecting to streaming endpoint...', 'info');
+
                 // Connect to MoQ server
                 await this.connectMoQ(moqEndpoint);
 
@@ -280,10 +413,25 @@ function app() {
                 // Start listening for predictions
                 this.startPredictionStream();
 
+                this.setStatus('Camera streaming active', 'success', 3000);
+
             } catch (error) {
                 console.error('Camera error:', error);
-                alert('Failed to start camera: ' + error.message);
+
+                // Provide specific error messages
+                let message = error.message;
+                if (error.name === 'NotAllowedError') {
+                    message = 'Camera permission denied';
+                } else if (error.name === 'NotFoundError') {
+                    message = 'No camera found';
+                } else if (error.name === 'NotReadableError') {
+                    message = 'Camera in use by another application';
+                }
+
+                this.setStatus(message, 'error', 10000);
                 this.stopCamera();
+            } finally {
+                this.isConnecting = false;
             }
         },
 
@@ -419,6 +567,8 @@ function app() {
         async stopSession() {
             if (!this.sessionId) return;
 
+            this.setStatus('Stopping session...', 'info');
+
             // Stop camera if active
             this.stopCamera();
 
@@ -432,11 +582,26 @@ function app() {
                 await fetch(`/api/v1/world/session/${this.sessionId}`, {
                     method: 'DELETE'
                 });
+                this.setStatus('Session stopped', 'success', 3000);
             } catch (error) {
                 console.error('Failed to stop session:', error);
+                this.setStatus('Failed to stop session cleanly', 'warning', 5000);
             }
 
             this.sessionId = null;
+        },
+
+        /**
+         * Format frame range for display
+         */
+        formatFrameRange(prediction) {
+            if (prediction.frame_range) {
+                return `${prediction.frame_range[0]}-${prediction.frame_range[1]}`;
+            }
+            if (prediction.frames) {
+                return `${prediction.frames[0]}-${prediction.frames[1]}`;
+            }
+            return 'N/A';
         }
     };
 }
