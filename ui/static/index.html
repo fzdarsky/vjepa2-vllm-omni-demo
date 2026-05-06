@@ -25,7 +25,8 @@
             <button :class="{ active: tab === 'rtsp' }" @click="tab = 'rtsp'">
                 RTSP Stream
             </button>
-            <button :class="{ active: tab === 'camera' }" @click="tab = 'camera'" disabled title="Coming soon">
+            <button :class="{ active: tab === 'camera' }" @click="tab = 'camera'"
+                    :disabled="!cameraSupported" :title="cameraSupported ? '' : 'Requires Chrome 114+ with WebCodecs'">
                 Camera
             </button>
         </nav>
@@ -77,6 +78,27 @@
                         <button type="button" class="btn btn-danger" @click="stopSession()">Stop</button>
                     </template>
                 </form>
+            </section>
+
+            <!-- Camera tab -->
+            <section x-show="tab === 'camera'" class="input-panel">
+                <div class="camera-controls">
+                    <template x-if="!sessionId">
+                        <div class="camera-start">
+                            <p>Stream your browser camera directly to the V-JEPA model.</p>
+                            <p class="camera-note">Requires Chrome 114+ and camera permission.</p>
+                            <button class="btn" @click="startCamera()" :disabled="!serverReady">
+                                Start Camera
+                            </button>
+                        </div>
+                    </template>
+                    <template x-if="sessionId">
+                        <div class="session-active">
+                            <p>Camera streaming to session: <code x-text="sessionId"></code></p>
+                            <button class="btn btn-danger" @click="stopSession()">Stop</button>
+                        </div>
+                    </template>
+                </div>
             </section>
 
             <!-- Predictions panel -->
