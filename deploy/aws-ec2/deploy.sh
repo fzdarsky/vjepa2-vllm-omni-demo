@@ -255,16 +255,23 @@ USERDATA
 podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     --device nvidia.com/gpu=all \\
     -e CUDA_VISIBLE_DEVICES=0 \\
+    -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
+    -e COLLECT_DETAILED_TRACES=all \\
     ${server_image} \\
-    --model facebook/vjepa2-vitl-fpc16-256-ssv2 \\
-    --port 8080 --host 0.0.0.0
+    serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
+    --omni --host 0.0.0.0 --port 8080 \\
+    --trust-remote-code --enforce-eager
 USERDATA
     else
         cat <<USERDATA
 podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
+    -e VLLM_TARGET_DEVICE=cpu \\
+    -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
+    -e COLLECT_DETAILED_TRACES=all \\
     ${server_image} \\
-    --model facebook/vjepa2-vitl-fpc16-256-ssv2 \\
-    --port 8080 --host 0.0.0.0 --device cpu
+    serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
+    --omni --host 0.0.0.0 --port 8080 \\
+    --trust-remote-code --enforce-eager
 USERDATA
     fi
 
