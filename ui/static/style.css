@@ -1,0 +1,289 @@
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: #1a1a2e;
+    color: #eee;
+    min-height: 100vh;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem 2rem;
+    background: #16213e;
+    border-bottom: 1px solid #0f3460;
+}
+
+header h1 {
+    font-size: 1.5rem;
+    font-weight: 500;
+}
+
+.status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    color: #888;
+}
+
+.status .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #666;
+}
+
+.status.connected .dot {
+    background: #4ade80;
+}
+
+.status.connected {
+    color: #4ade80;
+}
+
+main {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 2rem;
+}
+
+.tabs {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.tabs button {
+    padding: 0.75rem 1.5rem;
+    border: none;
+    background: #16213e;
+    color: #888;
+    cursor: pointer;
+    border-radius: 8px 8px 0 0;
+    font-size: 1rem;
+    transition: all 0.2s;
+}
+
+.tabs button:hover:not(:disabled) {
+    background: #1f2b47;
+    color: #ccc;
+}
+
+.tabs button.active {
+    background: #0f3460;
+    color: #fff;
+}
+
+.tabs button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2rem;
+}
+
+.input-panel {
+    background: #16213e;
+    border-radius: 12px;
+    padding: 2rem;
+    min-height: 300px;
+}
+
+.dropzone {
+    border: 2px dashed #0f3460;
+    border-radius: 8px;
+    padding: 3rem;
+    text-align: center;
+    transition: all 0.2s;
+}
+
+.dropzone.dragover {
+    border-color: #4ade80;
+    background: rgba(74, 222, 128, 0.1);
+}
+
+.dropzone p {
+    margin: 0.5rem 0;
+    color: #888;
+}
+
+.dropzone input[type="file"] {
+    display: none;
+}
+
+.btn {
+    display: inline-block;
+    padding: 0.75rem 1.5rem;
+    background: #0f3460;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 1rem;
+    transition: background 0.2s;
+    text-decoration: none;
+}
+
+.btn:hover:not(:disabled) {
+    background: #1a4a7a;
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-danger {
+    background: #dc2626;
+}
+
+.btn-danger:hover:not(:disabled) {
+    background: #ef4444;
+}
+
+.progress-bar {
+    width: 100%;
+    height: 8px;
+    background: #0f3460;
+    border-radius: 4px;
+    margin-top: 1rem;
+    overflow: hidden;
+}
+
+.progress {
+    height: 100%;
+    background: #4ade80;
+    transition: width 0.3s;
+}
+
+.session-active {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+}
+
+.session-active code {
+    background: #0f3460;
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+    font-family: monospace;
+}
+
+/* RTSP form */
+.input-panel form {
+    display: flex;
+    gap: 1rem;
+}
+
+.input-panel input[type="text"] {
+    flex: 1;
+    padding: 0.75rem 1rem;
+    background: #0f3460;
+    border: 1px solid #1a4a7a;
+    border-radius: 6px;
+    color: #fff;
+    font-size: 1rem;
+}
+
+.input-panel input[type="text"]:focus {
+    outline: none;
+    border-color: #4ade80;
+}
+
+/* Predictions panel */
+.predictions-panel {
+    background: #16213e;
+    border-radius: 12px;
+    padding: 1.5rem;
+    max-height: 600px;
+    overflow-y: auto;
+}
+
+.predictions-panel h2 {
+    font-size: 1.2rem;
+    font-weight: 500;
+    margin-bottom: 1rem;
+    color: #ccc;
+}
+
+.predictions-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.prediction-item {
+    background: #0f3460;
+    border-radius: 8px;
+    padding: 1rem;
+}
+
+.prediction-meta {
+    font-size: 0.85rem;
+    color: #888;
+    margin-bottom: 0.75rem;
+}
+
+.prediction-labels {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.label-row {
+    display: grid;
+    grid-template-columns: 120px 1fr 50px;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.label-name {
+    font-size: 0.9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.label-bar {
+    height: 6px;
+    background: #16213e;
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.label-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #4ade80, #22c55e);
+    border-radius: 3px;
+    transition: width 0.3s;
+}
+
+.label-prob {
+    font-size: 0.85rem;
+    color: #888;
+    text-align: right;
+}
+
+.placeholder {
+    color: #666;
+    text-align: center;
+    padding: 2rem;
+}
+
+/* Responsive */
+@media (max-width: 900px) {
+    .content {
+        grid-template-columns: 1fr;
+    }
+}

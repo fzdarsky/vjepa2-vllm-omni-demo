@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>V-JEPA Demo - vllm-omni</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body x-data="app()" x-init="init()">
+    <header>
+        <h1>V-JEPA Action Recognition</h1>
+        <div class="status" :class="{ connected: serverReady }">
+            <span class="dot"></span>
+            <span x-text="serverReady ? 'Ready' : 'Connecting...'"></span>
+        </div>
+    </header>
+
+    <main>
+        <!-- Input tabs -->
+        <nav class="tabs">
+            <button :class="{ active: tab === 'upload' }" @click="tab = 'upload'">
+                Upload Video
+            </button>
+            <button :class="{ active: tab === 'rtsp' }" @click="tab = 'rtsp'">
+                RTSP Stream
+            </button>
+            <button :class="{ active: tab === 'camera' }" @click="tab = 'camera'" disabled title="Coming soon">
+                Camera
+            </button>
+        </nav>
+
+        <div class="content">
+            <!-- Upload tab -->
+            <section x-show="tab === 'upload'" class="input-panel">
+                <div class="dropzone"
+                     @dragover.prevent="dragover = true"
+                     @dragleave="dragover = false"
+                     @drop.prevent="handleDrop($event)"
+                     :class="{ dragover: dragover }">
+                    <template x-if="!uploading && !sessionId">
+                        <div>
+                            <p>Drag & drop a video file here</p>
+                            <p>or</p>
+                            <input type="file" accept="video/*" @change="handleFileSelect($event)" id="fileInput">
+                            <label for="fileInput" class="btn">Select File</label>
+                        </div>
+                    </template>
+                    <template x-if="uploading">
+                        <div class="uploading">
+                            <p>Uploading... <span x-text="uploadProgress + '%'"></span></p>
+                            <div class="progress-bar">
+                                <div class="progress" :style="'width: ' + uploadProgress + '%'"></div>
+                            </div>
+                        </div>
+                    </template>
+                    <template x-if="sessionId && !uploading">
+                        <div class="session-active">
+                            <p>Session: <code x-text="sessionId"></code></p>
+                            <button class="btn btn-danger" @click="stopSession()">Stop</button>
+                        </div>
+                    </template>
+                </div>
+            </section>
+
+            <!-- RTSP tab -->
+            <section x-show="tab === 'rtsp'" class="input-panel">
+                <form @submit.prevent="connectRtsp()">
+                    <input type="text"
+                           x-model="rtspUrl"
+                           placeholder="rtsp://camera.local:554/stream"
+                           :disabled="sessionId !== null">
+                    <template x-if="!sessionId">
+                        <button type="submit" class="btn" :disabled="!rtspUrl">Connect</button>
+                    </template>
+                    <template x-if="sessionId">
+                        <button type="button" class="btn btn-danger" @click="stopSession()">Stop</button>
+                    </template>
+                </form>
+            </section>
+
+            <!-- Predictions panel -->
+            <section class="predictions-panel">
+                <h2>Predictions</h2>
+                <div class="predictions-list" x-ref="predictionsList">
+                    <template x-for="pred in predictions" :key="pred.timestamp_ns">
+                        <div class="prediction-item">
+                            <div class="prediction-meta">
+                                <span class="frames">Frames <span x-text="pred.frames[0]"></span>-<span x-text="pred.frames[1]"></span></span>
+                            </div>
+                            <div class="prediction-labels">
+                                <template x-for="label in pred.labels.slice(0, 5)" :key="label.label">
+                                    <div class="label-row">
+                                        <span class="label-name" x-text="label.label"></span>
+                                        <div class="label-bar">
+                                            <div class="label-fill" :style="'width: ' + (label.probability * 100) + '%'"></div>
+                                        </div>
+                                        <span class="label-prob" x-text="(label.probability * 100).toFixed(1) + '%'"></span>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+                    <template x-if="predictions.length === 0 && !sessionId">
+                        <p class="placeholder">Upload a video or connect to a stream to see predictions</p>
+                    </template>
+                    <template x-if="predictions.length === 0 && sessionId">
+                        <p class="placeholder">Waiting for predictions...</p>
+                    </template>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
