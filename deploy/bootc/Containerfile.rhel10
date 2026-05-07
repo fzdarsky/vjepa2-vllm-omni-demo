@@ -38,7 +38,6 @@ RUN dnf install -y \
     curl \
     wget \
     jq \
-    htop \
     vim-minimal \
     less \
     bind-utils \

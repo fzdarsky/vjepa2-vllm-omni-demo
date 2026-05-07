@@ -6,14 +6,30 @@ set -euo pipefail
 # Supports both GPU (CUDA) and CPU inference modes
 
 # Configuration (override with environment variables)
-AWS_REGION="${AWS_REGION:-us-east-2}"
-AMI_ID="${AMI_ID:-ami-00e298e49902d7958}"  # RHEL 10 bootc with NVIDIA drivers (built 2026-04-28)
+AWS_REGION="${AWS_REGION:-eu-central-1}"
+
+# AMI IDs per region (RHEL 10 bootc with NVIDIA drivers)
+# Function to get AMI for region (avoids bash associative array portability issues)
+get_default_ami() {
+    case "$1" in
+        us-east-2)     echo "ami-00e298e49902d7958" ;;  # built 2026-04-28
+        eu-central-1)  echo "ami-0f6454159a1448546" ;;  # copied 2026-05-07
+        eu-west-1)     echo "ami-036e8ad88a7f5adb8" ;;  # copied 2026-05-07
+        *)             echo "" ;;
+    esac
+}
+AMI_ID="${AMI_ID:-$(get_default_ami "$AWS_REGION")}"
+
 INSTANCE_TYPE="${INSTANCE_TYPE:-g6.xlarge}"
 KEY_NAME="${KEY_NAME:-aws-dev}"
 SECURITY_GROUP_NAME="${SECURITY_GROUP_NAME:-vllm-omni-jepa}"
 
 # Acceleration: "auto" (detect from instance type), "cuda", or "cpu"
 ACCELERATION="${ACCELERATION:-auto}"
+
+# Spot instances: "true" or "false" (default: true for cost savings)
+USE_SPOT="${USE_SPOT:-true}"
+SPOT_MAX_PRICE="${SPOT_MAX_PRICE:-}"  # Empty = on-demand price cap
 
 # Container images
 REGISTRY="${REGISTRY:-quay.io/fzdarsky}"
@@ -34,19 +50,27 @@ Commands:
     destroy   Terminate the instance
 
 Environment variables:
-    AWS_REGION      AWS region (default: us-east-2)
-    AMI_ID          Custom bootc AMI ID (required)
+    AWS_REGION      AWS region (default: eu-central-1)
+    AMI_ID          Custom bootc AMI ID (uses region default if available)
     INSTANCE_TYPE   EC2 instance type (default: g6.xlarge)
     KEY_NAME        SSH key pair name (default: aws-dev)
     ACCELERATION    "auto", "cuda", or "cpu" (default: auto)
                     - auto: use CUDA on GPU instances, CPU otherwise
                     - cuda: force CUDA (requires GPU instance)
                     - cpu: force CPU (for A/B testing on GPU instances)
+    USE_SPOT        "true" or "false" (default: true for cost savings)
+    SPOT_MAX_PRICE  Max hourly price (default: on-demand price cap)
     REGISTRY        Container registry (default: quay.io/fzdarsky)
 
 Examples:
-    # Launch with auto-detection (CUDA on g6.xlarge)
+    # Launch spot instance in eu-central-1 (default)
     AMI_ID=ami-xxx ./deploy.sh launch
+
+    # Launch on-demand instance (no spot)
+    AMI_ID=ami-xxx USE_SPOT=false ./deploy.sh launch
+
+    # Launch in us-east-2 region
+    AMI_ID=ami-xxx AWS_REGION=us-east-2 ./deploy.sh launch
 
     # Launch CPU-only instance
     AMI_ID=ami-xxx INSTANCE_TYPE=m5.xlarge ./deploy.sh launch
@@ -321,7 +345,9 @@ cmd_launch() {
     fi
 
     echo "Configuration:"
+    echo "  Region:        $AWS_REGION"
     echo "  Instance type: $INSTANCE_TYPE"
+    echo "  Spot:          $USE_SPOT"
     echo "  Acceleration:  $accel"
     echo "  AMI:           $AMI_ID"
     echo "  Registry:      $REGISTRY"
@@ -332,17 +358,30 @@ cmd_launch() {
 
     echo "Launching instance..."
     local instance_id
-    instance_id=$(aws ec2 run-instances \
-        --region "$AWS_REGION" \
-        --image-id "$AMI_ID" \
-        --instance-type "$INSTANCE_TYPE" \
-        --key-name "$KEY_NAME" \
-        --security-group-ids "$sg_id" \
-        --user-data "$(generate_user_data "$accel")" \
-        --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=vllm-omni-jepa},{Key=Acceleration,Value=$accel}]" \
-        --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":100,\"VolumeType\":\"gp3\"}}]" \
-        --query "Instances[0].InstanceId" \
-        --output text)
+    local run_args=(
+        --region "$AWS_REGION"
+        --image-id "$AMI_ID"
+        --instance-type "$INSTANCE_TYPE"
+        --key-name "$KEY_NAME"
+        --security-group-ids "$sg_id"
+        --user-data "$(generate_user_data "$accel")"
+        --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=vllm-omni-jepa},{Key=Acceleration,Value=$accel}]"
+        --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":100,\"VolumeType\":\"gp3\"}}]"
+        --query "Instances[0].InstanceId"
+        --output text
+    )
+
+    # Add spot instance configuration if enabled
+    if [[ "$USE_SPOT" == "true" ]]; then
+        local spot_opts="SpotInstanceType=persistent,InstanceInterruptionBehavior=stop"
+        if [[ -n "$SPOT_MAX_PRICE" ]]; then
+            spot_opts="${spot_opts},MaxPrice=${SPOT_MAX_PRICE}"
+        fi
+        run_args+=(--instance-market-options "MarketType=spot,SpotOptions={${spot_opts}}")
+        echo "Using spot instance (persistent, stop on interrupt)..."
+    fi
+
+    instance_id=$(aws ec2 run-instances "${run_args[@]}")
 
     echo "Instance launched: $instance_id"
     echo "Waiting for public IP..."
