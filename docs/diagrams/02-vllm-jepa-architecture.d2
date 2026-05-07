@@ -307,18 +307,24 @@ vision_ioprocessor: "Vision IOProcessor\n(GStreamer)" {
   transport: "Transport" {
     class: vjepa-block
 
-    usb: "USB" { class: block}
+    usb: "USB" { class: block }
     csi: "CSI" { class: block }
     rtsp: "RTSP" { class: block }
     webrtc: "WebRTC" { class: block }
     srt: "SRT" { class: block }
     moq: "MoQ" { class: block }
+    file: "File" { class: block }
+  }
+
+  storage_manager: "StorageManager\n(uploaded files)" {
+    class: vjepa-block
   }
 
   video_decode: "Decode\n(HW-accelerated)" { class: vjepa-block }
   sensor_stacker: "Compositing\n(HW-accelerated)" { class: vjepa-block }
   normalize: "Scale&Normalize\n(HW-accelerated)" { class: future-block }
 
+  storage_manager -> transport.file: "file://"
   transport -> video_decode
   video_decode -> sensor_stacker
   sensor_stacker -> normalize
