@@ -25,14 +25,16 @@ podman push ${REGISTRY}/${IMAGE_NAME}:latest
 # Build AMI
 # Use ext4 instead of XFS to avoid LSN corruption issues during AMI import
 echo "=== Building AMI with bootc-image-builder ==="
-sudo podman run --rm -it --privileged \
+sudo podman run --rm --privileged \
     --security-opt label=type:unconfined_t \
+    -v /var/lib/containers/storage:/var/lib/containers/storage \
     -v ~/.aws/credentials:/root/.aws/credentials:ro \
     -v "${SCRIPT_DIR}/config.toml:/config.toml:ro" \
     -v "${SCRIPT_DIR}/output:/output" \
     quay.io/centos-bootc/bootc-image-builder:latest \
     --type ami \
     --rootfs ext4 \
+    --local \
     --aws-ami-name "${IMAGE_NAME}-$(date +%Y%m%d)" \
     --aws-bucket "${AWS_BUCKET}" \
     --aws-region "${AWS_REGION}" \
