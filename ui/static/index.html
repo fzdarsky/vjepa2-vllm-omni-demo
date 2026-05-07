@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>V-JEPA Demo - vllm-omni</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body x-data="app()" x-init="init()">
+    <header>
+        <h1>V-JEPA Action Recognition</h1>
+        <div class="header-right">
+            <button class="config-toggle" @click="showConfig = !showConfig" title="Settings">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+            </button>
+            <div class="status" :class="{ connected: serverReady }">
+                <span class="dot"></span>
+                <span x-text="serverReady ? 'Ready' : 'Connecting...'"></span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Status message bar -->
+    <div class="status-bar" x-show="statusMessage" x-transition :class="'status-' + statusType">
+        <span x-text="statusMessage"></span>
+        <button class="status-close" @click="clearStatus()">&times;</button>
+    </div>
+
+    <!-- Configuration panel -->
+    <div class="config-panel" x-show="showConfig" x-transition @click.outside="showConfig = false">
+        <h3>Model Configuration</h3>
+        <div class="config-field">
+            <label for="numFrames">Frames per clip</label>
+            <input type="number" id="numFrames" x-model.number="config.numFrames" min="4" max="32" :disabled="sessionId !== null">
+        </div>
+        <div class="config-field">
+            <label for="stride">Frame stride</label>
+            <input type="number" id="stride" x-model.number="config.stride" min="1" max="16" :disabled="sessionId !== null">
+        </div>
+        <p class="config-note" x-show="sessionId">Stop current session to change settings</p>
+    </div>
+
+    <main>
+        <!-- Input tabs -->
+        <nav class="tabs">
+            <button :class="{ active: tab === 'upload' }" @click="tab = 'upload'">
+                Upload Video
+            </button>
+            <button :class="{ active: tab === 'rtsp' }" @click="tab = 'rtsp'">
+                RTSP Stream
+            </button>
+            <button :class="{ active: tab === 'camera' }" @click="tab = 'camera'"
+                    :disabled="!cameraSupported" :title="cameraSupported ? '' : 'Requires Chrome 114+ with WebCodecs'">
+                Camera
+            </button>
+        </nav>
+
+        <div class="content">
+            <!-- Upload tab -->
+            <section x-show="tab === 'upload'" class="input-panel">
+                <div class="dropzone"
+                     @dragover.prevent="dragover = true"
+                     @dragleave="dragover = false"
+                     @drop.prevent="handleDrop($event)"
+                     :class="{ dragover: dragover }">
+                    <template x-if="!uploading && !sessionId">
+                        <div>
+                            <p>Drag & drop a video file here</p>
+                            <p>or</p>
+                            <input type="file" accept="video/*" @change="handleFileSelect($event)" id="fileInput">
+                            <label for="fileInput" class="btn">Select File</label>
+                        </div>
+                    </template>
+                    <template x-if="uploading">
+                        <div class="uploading">
+                            <p>Uploading... <span x-text="uploadProgress + '%'"></span></p>
+                            <div class="progress-bar">
+                                <div class="progress" :style="'width: ' + uploadProgress + '%'"></div>
+                            </div>
+                        </div>
+                    </template>
+                    <template x-if="sessionId && !uploading">
+                        <div class="session-active">
+                            <p>Session: <code x-text="sessionId"></code></p>
+                            <button class="btn btn-danger" @click="stopSession()">Stop</button>
+                        </div>
+                    </template>
+                </div>
+            </section>
+
+            <!-- RTSP tab -->
+            <section x-show="tab === 'rtsp'" class="input-panel">
+                <form @submit.prevent="connectRtsp()">
+                    <input type="text"
+                           x-model="rtspUrl"
+                           placeholder="rtsp://camera.local:554/stream"
+                           :disabled="sessionId !== null">
+                    <template x-if="!sessionId">
+                        <button type="submit" class="btn" :disabled="!rtspUrl">Connect</button>
+                    </template>
+                    <template x-if="sessionId">
+                        <button type="button" class="btn btn-danger" @click="stopSession()">Stop</button>
+                    </template>
+                </form>
+            </section>
+
+            <!-- Camera tab -->
+            <section x-show="tab === 'camera'" class="input-panel">
+                <div class="camera-controls">
+                    <template x-if="!sessionId">
+                        <div class="camera-start">
+                            <p>Stream your browser camera directly to the V-JEPA model.</p>
+                            <p class="camera-note">Requires Chrome 114+ and camera permission.</p>
+                            <button class="btn" @click="startCamera()" :disabled="!serverReady">
+                                Start Camera
+                            </button>
+                        </div>
+                    </template>
+                    <template x-if="sessionId">
+                        <div class="session-active">
+                            <p>Camera streaming to session: <code x-text="sessionId"></code></p>
+                            <button class="btn btn-danger" @click="stopSession()">Stop</button>
+                        </div>
+                    </template>
+                </div>
+            </section>
+
+            <!-- Predictions panel -->
+            <section class="predictions-panel">
+                <h2>Predictions</h2>
+                <div class="predictions-list" x-ref="predictionsList">
+                    <template x-for="pred in predictions" :key="pred.timestamp_ns || Math.random()">
+                        <div class="prediction-item">
+                            <div class="prediction-meta">
+                                <span class="frames">Frames <span x-text="formatFrameRange(pred)"></span></span>
+                            </div>
+                            <div class="prediction-labels">
+                                <template x-for="label in (pred.labels || []).slice(0, 5)" :key="label.label">
+                                    <div class="label-row">
+                                        <span class="label-name" x-text="label.label"></span>
+                                        <div class="label-bar">
+                                            <div class="label-fill" :style="'width: ' + (label.probability * 100) + '%'"></div>
+                                        </div>
+                                        <span class="label-prob" x-text="(label.probability * 100).toFixed(1) + '%'"></span>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+                    <template x-if="predictions.length === 0 && !sessionId">
+                        <p class="placeholder">Upload a video or connect to a stream to see predictions</p>
+                    </template>
+                    <template x-if="predictions.length === 0 && sessionId">
+                        <p class="placeholder">Waiting for predictions...</p>
+                    </template>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

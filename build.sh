@@ -4,9 +4,11 @@
 # Usage:
 #   ./build.sh cpu              # Build CPU image (local, multi-arch)
 #   ./build.sh cuda             # Build CUDA image (requires amd64)
-#   ./build.sh all              # Build both
+#   ./build.sh ui               # Build web UI nginx image
+#   ./build.sh all              # Build all images (cpu, cuda, ui)
 #   ./build.sh test-cpu         # Build and test CPU image
 #   ./build.sh test-cuda        # Build and test CUDA image (on lab-05)
+#   ./build.sh test-ui          # Build and test UI image
 #   PUSH=true ./build.sh all    # Build and push to registry
 #
 # Environment:
@@ -65,6 +67,94 @@ build_cpu() {
         .
 
     log_info "CPU image built successfully"
+}
+
+build_ui() {
+    log_info "Building UI image: ${REGISTRY}/vllm-omni-ui:${TAG}"
+
+    cd "$SCRIPT_DIR/ui"
+
+    podman build \
+        -f Containerfile \
+        -t "${REGISTRY}/vllm-omni-ui:${TAG}" \
+        .
+
+    log_info "UI image built successfully"
+}
+
+test_ui() {
+    log_info "Testing UI image..."
+
+    # Test that nginx starts and serves static files
+    local container_name="ui-test-$$"
+    local test_port=18080  # Use high port to avoid conflicts
+
+    # Cleanup any previous test container
+    podman rm -f "$container_name" 2>/dev/null || true
+
+    # nginx will fail due to missing upstream, so use test config
+    log_info "Starting nginx with test config (no backend required)..."
+
+    # Create a minimal test config without upstream
+    local test_conf
+    test_conf=$(mktemp)
+    cat > "$test_conf" << 'NGINX_CONF'
+worker_processes auto;
+error_log /var/log/nginx/error.log;
+pid /run/nginx.pid;
+events { worker_connections 1024; }
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    server {
+        listen 8080;
+        location / {
+            root /opt/app-root/src;
+            index index.html;
+        }
+    }
+}
+NGINX_CONF
+
+    podman run -d --name "$container_name" -p "${test_port}:8080" \
+        -v "$test_conf:/etc/nginx/nginx.conf:ro" \
+        "${REGISTRY}/vllm-omni-ui:${TAG}"
+
+    sleep 3
+
+    # Test index.html
+    log_info "Testing index.html..."
+    if curl -sf "http://localhost:${test_port}/" | grep -q "V-JEPA"; then
+        log_info "index.html OK"
+    else
+        log_error "index.html not served correctly"
+        podman logs "$container_name" 2>&1 | tail -10
+        podman rm -f "$container_name"
+        rm -f "$test_conf"
+        exit 1
+    fi
+
+    # Test static assets
+    log_info "Testing static assets..."
+    curl -sf "http://localhost:${test_port}/style.css" | grep -q "body" || {
+        log_error "style.css not served"
+        podman rm -f "$container_name"
+        rm -f "$test_conf"
+        exit 1
+    }
+    curl -sf "http://localhost:${test_port}/app.js" | grep -q "function app" || {
+        log_error "app.js not served"
+        podman rm -f "$container_name"
+        rm -f "$test_conf"
+        exit 1
+    }
+    log_info "Static assets OK"
+
+    # Cleanup
+    podman rm -f "$container_name"
+    rm -f "$test_conf"
+
+    log_info "UI image tests passed"
 }
 
 build_cuda() {
@@ -231,14 +321,15 @@ print(f'GStreamer version: {Gst.version_string()}')
 push_images() {
     log_info "Pushing images to ${REGISTRY}..."
 
-    if [[ -f ~/.docker/config.json ]] || podman login --get-login ${REGISTRY%%/*} &>/dev/null; then
-        podman push ${REGISTRY}/vllm-omni-jepa-cpu:${TAG}
+    if [[ -f ~/.docker/config.json ]] || podman login --get-login "${REGISTRY%%/*}" &>/dev/null; then
+        podman push "${REGISTRY}/vllm-omni-jepa-cpu:${TAG}"
+        podman push "${REGISTRY}/vllm-omni-ui:${TAG}"
 
         if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
             # Push CUDA image from remote host
             ssh "${REMOTE_HOST}" "podman push ${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
         else
-            podman push ${REGISTRY}/vllm-omni-jepa-cuda:${TAG}
+            podman push "${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
         fi
 
         log_info "Images pushed successfully"
@@ -256,9 +347,13 @@ case "${1:-}" in
     cuda)
         build_cuda
         ;;
+    ui)
+        build_ui
+        ;;
     all)
         build_cpu
         build_cuda
+        build_ui
         ;;
     test-cpu)
         build_cpu
@@ -268,11 +363,17 @@ case "${1:-}" in
         build_cuda
         test_cuda
         ;;
+    test-ui)
+        build_ui
+        test_ui
+        ;;
     test)
         build_cpu
         test_cpu
         build_cuda
         test_cuda
+        build_ui
+        test_ui
         ;;
     push)
         if [[ "$PUSH" == "true" ]]; then
@@ -283,15 +384,17 @@ case "${1:-}" in
         fi
         ;;
     *)
-        echo "Usage: $0 {cpu|cuda|all|test-cpu|test-cuda|test|push}"
+        echo "Usage: $0 {cpu|cuda|ui|all|test-cpu|test-cuda|test-ui|test|push}"
         echo ""
         echo "Commands:"
         echo "  cpu        Build CPU image (local)"
         echo "  cuda       Build CUDA image (remote on lab-05 if arm64)"
-        echo "  all        Build both images"
+        echo "  ui         Build web UI nginx image"
+        echo "  all        Build all images (cpu, cuda, ui)"
         echo "  test-cpu   Build and test CPU image"
         echo "  test-cuda  Build and test CUDA image"
-        echo "  test       Build and test both images"
+        echo "  test-ui    Build and test UI image"
+        echo "  test       Build and test all images"
         echo "  push       Push images to registry (requires PUSH=true)"
         echo ""
         echo "Environment:"
