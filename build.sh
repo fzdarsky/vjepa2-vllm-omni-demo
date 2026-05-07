@@ -2,7 +2,8 @@
 # Build script for vLLM-Omni + VisionIOProcessor container images
 #
 # Usage:
-#   ./build.sh cpu              # Build CPU image (local, multi-arch)
+#   ./build.sh cpu              # Build CPU image (local arch only)
+#   ./build.sh cpu-manifest     # Build CPU for both archs + create manifest
 #   ./build.sh cuda             # Build CUDA image (requires amd64)
 #   ./build.sh ui               # Build web UI nginx image
 #   ./build.sh all              # Build all images (cpu, cuda, ui)
@@ -16,6 +17,10 @@
 #   TAG:         Image tag (default: latest)
 #   PUSH:        Push to registry after build (default: false)
 #   REMOTE_HOST: SSH host for remote CUDA builds (default: lab-05)
+#
+# Note: For long-running remote builds, protect your session:
+#   nohup ./build.sh cuda > build.log 2>&1 &
+#   tail -f build.log
 
 set -e
 
@@ -51,22 +56,90 @@ build_cpu() {
     log_info "Building CPU image: ${REGISTRY}/vllm-omni-jepa-cpu:${TAG}"
 
     cd "$SCRIPT_DIR"
+    local image_base="${REGISTRY}/vllm-omni-jepa-cpu"
 
-    # On aarch64, sync to remote for later remote testing
+    # Determine local arch tag
+    local local_arch_tag
     if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-        log_info "Syncing project to remote host for x86_64 testing..."
+        local_arch_tag="arm64-${TAG}"
+    else
+        local_arch_tag="amd64-${TAG}"
+    fi
+
+    # Build local architecture
+    log_info "Building ${image_base}:${local_arch_tag} (local)..."
+    podman build \
+        -f vllm-omni/docker/Dockerfile.cpu \
+        -t "${image_base}:${local_arch_tag}" \
+        vllm-omni/
+
+    # Build remote architecture if on arm64
+    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+        # Get version from local git repo for remote build (since .git is excluded)
+        local vllm_omni_version
+        vllm_omni_version=$(cd "$SCRIPT_DIR/vllm-omni" && python3 -c "from setuptools_scm import get_version; print(get_version())" 2>/dev/null || echo "0.20.0.dev0")
+        log_info "vllm-omni version: ${vllm_omni_version}"
+
+        log_info "Syncing project to remote host for amd64 build..."
         rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
             --exclude='facebook-vjepa2' --exclude='notes' \
             "$SCRIPT_DIR/" "${REMOTE_HOST}:~/vllm-jepa-research/"
+
+        local remote_log="/tmp/build-cpu-amd64-${TAG}.log"
+        log_info "Building ${image_base}:amd64-${TAG} on ${REMOTE_HOST}..."
+        log_info "Remote log: ${REMOTE_HOST}:${remote_log}"
+        log_info "Tail with: ssh ${REMOTE_HOST} tail -f ${remote_log}"
+
+        # Run build in background with nohup, wait for completion
+        # Pass SETUPTOOLS_SCM_PRETEND_VERSION since .git is excluded from rsync
+        ssh "${REMOTE_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
+            export SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} && \
+            nohup podman build -f docker/Dockerfile.cpu \
+            --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} \
+            -t ${image_base}:amd64-${TAG} . \
+            > ${remote_log} 2>&1 &
+
+            # Wait for build to complete
+            build_pid=\$!
+            echo \"Build started (PID: \$build_pid), waiting...\"
+            wait \$build_pid
+            exit_code=\$?
+
+            if [ \$exit_code -eq 0 ]; then
+                echo 'Build complete'
+            else
+                echo 'Build failed'
+                tail -50 ${remote_log}
+            fi
+            exit \$exit_code"
     fi
 
-    # Build for current architecture (will be rebuilt on remote for testing)
-    podman build \
-        -f Containerfile.cpu \
-        -t ${REGISTRY}/vllm-omni-jepa-cpu:${TAG} \
-        .
-
     log_info "CPU image built successfully"
+}
+
+build_cpu_manifest() {
+    log_info "Creating multi-arch manifest for CPU image..."
+
+    local image_base="${REGISTRY}/vllm-omni-jepa-cpu"
+
+    # Pull remote amd64 image if we're on arm64
+    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+        log_info "Pulling amd64 image from ${REMOTE_HOST}..."
+        # Save on remote, transfer, load locally
+        ssh "${REMOTE_HOST}" "podman save ${image_base}:amd64-${TAG}" | \
+            podman load
+    fi
+
+    # Create manifest list
+    log_info "Creating manifest ${image_base}:${TAG}..."
+    podman manifest create "${image_base}:${TAG}" \
+        "${image_base}:arm64-${TAG}" \
+        "${image_base}:amd64-${TAG}" 2>/dev/null || \
+    podman manifest create --amend "${image_base}:${TAG}" \
+        "${image_base}:arm64-${TAG}" \
+        "${image_base}:amd64-${TAG}"
+
+    log_info "Multi-arch manifest created: ${image_base}:${TAG}"
 }
 
 build_ui() {
@@ -164,22 +237,48 @@ build_cuda() {
         log_warn "CUDA image requires x86_64 architecture"
         log_info "Building on remote host: ${REMOTE_HOST}"
 
+        # Get version from local git repo for remote build (since .git is excluded)
+        local vllm_omni_version
+        vllm_omni_version=$(cd "$SCRIPT_DIR/vllm-omni" && python3 -c "from setuptools_scm import get_version; print(get_version())" 2>/dev/null || echo "0.20.0.dev0")
+        log_info "vllm-omni version: ${vllm_omni_version}"
+
         # Sync project to remote host
         rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
             --exclude='facebook-vjepa2' --exclude='notes' \
             "$SCRIPT_DIR/" "${REMOTE_HOST}:~/vllm-jepa-research/"
 
-        # Build on remote host
-        ssh "${REMOTE_HOST}" "cd ~/vllm-jepa-research && \
-            podman build -f Containerfile.cuda \
-            -t ${REGISTRY}/vllm-omni-jepa-cuda:${TAG} ."
+        local remote_log="/tmp/build-cuda-${TAG}.log"
+        log_info "Remote log: ${REMOTE_HOST}:${remote_log}"
+        log_info "Tail with: ssh ${REMOTE_HOST} tail -f ${remote_log}"
+
+        # Run build in background with nohup, wait for completion
+        # Pass SETUPTOOLS_SCM_PRETEND_VERSION since .git is excluded from rsync
+        ssh "${REMOTE_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
+            nohup podman build -f docker/Dockerfile.cuda \
+            --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} \
+            -t ${REGISTRY}/vllm-omni-jepa-cuda:${TAG} . \
+            > ${remote_log} 2>&1 &
+
+            # Wait for build to complete
+            build_pid=\$!
+            echo \"Build started (PID: \$build_pid), waiting...\"
+            wait \$build_pid
+            exit_code=\$?
+
+            if [ \$exit_code -eq 0 ]; then
+                echo 'Build complete'
+            else
+                echo 'Build failed'
+                tail -50 ${remote_log}
+            fi
+            exit \$exit_code"
 
         log_info "CUDA image built on ${REMOTE_HOST}"
     else
-        cd "$SCRIPT_DIR"
+        cd "$SCRIPT_DIR/vllm-omni"
         podman build \
-            -f Containerfile.cuda \
-            -t ${REGISTRY}/vllm-omni-jepa-cuda:${TAG} \
+            -f docker/Dockerfile.cuda \
+            -t "${REGISTRY}/vllm-omni-jepa-cuda:${TAG}" \
             .
 
         log_info "CUDA image built successfully"
@@ -189,64 +288,32 @@ build_cuda() {
 test_cpu() {
     log_info "Testing CPU image..."
 
-    # CPU image only fully works on x86_64
-    # On aarch64, Red Hat PyTorch requires OpenMPI which isn't available in UBI9
+    # Determine which image tag to test based on architecture
+    local test_image
     if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-        log_warn "CPU image requires x86_64 (Red Hat PyTorch needs OpenMPI on aarch64)"
-        log_info "Running tests on remote host: ${REMOTE_HOST}"
-
-        ssh "${REMOTE_HOST}" "
-            cd ~/vllm-jepa-research
-
-            # Rebuild on remote if needed
-            if ! podman image exists ${REGISTRY}/vllm-omni-jepa-cpu:${TAG}; then
-                echo 'Building CPU image on remote...'
-                podman build -f Containerfile.cpu -t ${REGISTRY}/vllm-omni-jepa-cpu:${TAG} .
-            fi
-
-            # Test vLLM import (use entrypoint override to avoid vllm-omni API compatibility issues)
-            echo 'Testing vLLM import...'
-            podman run --rm --entrypoint /bin/bash ${REGISTRY}/vllm-omni-jepa-cpu:${TAG} \
-                -c 'python -c \"import vllm; print(f\\\"vLLM version: {vllm.__version__}\\\")\"'
-
-            # Test PyTorch
-            echo 'Testing PyTorch...'
-            podman run --rm --entrypoint /bin/bash ${REGISTRY}/vllm-omni-jepa-cpu:${TAG} \
-                -c 'python -c \"import torch; print(f\\\"PyTorch version: {torch.__version__}\\\"); print(f\\\"CUDA available: {torch.cuda.is_available()}\\\")\"'
-
-            # Test transformers
-            echo 'Testing transformers...'
-            podman run --rm --entrypoint /bin/bash ${REGISTRY}/vllm-omni-jepa-cpu:${TAG} \
-                -c 'python -c \"import transformers; print(f\\\"transformers version: {transformers.__version__}\\\")\"'
-
-            # Test PyAV (video fallback)
-            echo 'Testing PyAV...'
-            podman run --rm --entrypoint /bin/bash ${REGISTRY}/vllm-omni-jepa-cpu:${TAG} \
-                -c 'python -c \"import av; print(f\\\"PyAV version: {av.__version__}\\\"); print(\\\"PyAV OK\\\")\"'
-        "
-
-        log_info "CPU image tests passed on ${REMOTE_HOST}"
-        return
+        test_image="${REGISTRY}/vllm-omni-jepa-cpu:arm64-${TAG}"
+    else
+        test_image="${REGISTRY}/vllm-omni-jepa-cpu:amd64-${TAG}"
     fi
 
     # Test vLLM import (use entrypoint override to avoid vllm-omni API compatibility issues)
     log_info "Testing vLLM import..."
-    podman run --rm --entrypoint /bin/bash "${REGISTRY}/vllm-omni-jepa-cpu:${TAG}" \
+    podman run --rm --entrypoint /bin/bash "$test_image" \
         -c 'python -c "import vllm; print(f\"vLLM version: {vllm.__version__}\")"'
 
     # Test PyTorch
     log_info "Testing PyTorch..."
-    podman run --rm --entrypoint /bin/bash "${REGISTRY}/vllm-omni-jepa-cpu:${TAG}" \
+    podman run --rm --entrypoint /bin/bash "$test_image" \
         -c 'python -c "import torch; print(f\"PyTorch version: {torch.__version__}\"); print(f\"CUDA available: {torch.cuda.is_available()}\")"'
 
     # Test transformers
     log_info "Testing transformers..."
-    podman run --rm --entrypoint /bin/bash "${REGISTRY}/vllm-omni-jepa-cpu:${TAG}" \
+    podman run --rm --entrypoint /bin/bash "$test_image" \
         -c 'python -c "import transformers; print(f\"transformers version: {transformers.__version__}\")"'
 
     # Test PyAV (video fallback)
     log_info "Testing PyAV..."
-    podman run --rm --entrypoint /bin/bash "${REGISTRY}/vllm-omni-jepa-cpu:${TAG}" \
+    podman run --rm --entrypoint /bin/bash "$test_image" \
         -c 'python -c "import av; print(f\"PyAV version: {av.__version__}\"); print(\"PyAV OK\")"'
 
     log_info "CPU image tests passed"
@@ -322,11 +389,24 @@ push_images() {
     log_info "Pushing images to ${REGISTRY}..."
 
     if [[ -f ~/.docker/config.json ]] || podman login --get-login "${REGISTRY%%/*}" &>/dev/null; then
-        podman push "${REGISTRY}/vllm-omni-jepa-cpu:${TAG}"
+        local cpu_base="${REGISTRY}/vllm-omni-jepa-cpu"
+
+        # Push CPU arch-specific images
+        if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+            podman push "${cpu_base}:arm64-${TAG}"
+            ssh "${REMOTE_HOST}" "podman push ${cpu_base}:amd64-${TAG}"
+        else
+            podman push "${cpu_base}:amd64-${TAG}"
+        fi
+
+        # Push CPU manifest (multi-arch)
+        podman manifest push --all "${cpu_base}:${TAG}" "docker://${cpu_base}:${TAG}"
+
+        # Push UI image
         podman push "${REGISTRY}/vllm-omni-ui:${TAG}"
 
+        # Push CUDA image
         if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-            # Push CUDA image from remote host
             ssh "${REMOTE_HOST}" "podman push ${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
         else
             podman push "${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
@@ -344,6 +424,10 @@ case "${1:-}" in
     cpu)
         build_cpu
         ;;
+    cpu-manifest)
+        build_cpu
+        build_cpu_manifest
+        ;;
     cuda)
         build_cuda
         ;;
@@ -352,6 +436,7 @@ case "${1:-}" in
         ;;
     all)
         build_cpu
+        build_cpu_manifest
         build_cuda
         build_ui
         ;;

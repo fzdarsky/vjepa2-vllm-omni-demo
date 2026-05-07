@@ -58,24 +58,49 @@ pytest tests/ -v
 
 ## Build Environment
 
+**Dockerfiles:** Canonical Dockerfiles live in `vllm-omni/docker/`:
+- `Dockerfile.cuda` — CUDA image (vLLM 0.20.0 base, GStreamer, OTel)
+- `Dockerfile.cpu` — CPU image (Fedora, multi-arch amd64/arm64)
+
+Both support `--build-arg DEV_MODE=true` for development (skips vllm-omni install).
+
 **Local (MacBook Pro M4 Pro, arm64):**
 - Podman Desktop installed
-- Build CPU images locally
-- Use `./build.sh cpu` or `./build.sh test-cpu`
+- Build CPU images locally, CUDA on remote
 
 **Remote (lab-05, RHEL10 amd64):**
 - Available via SSH for native x86_64 builds
 - Required for CUDA images (NVIDIA GPU)
-- Use `./build.sh cuda` (auto-syncs and builds remotely)
+- Remote builds create logs at `/tmp/build-*.log` for tailing
 
 **Container registries:**
-- `registry.redhat.io` — Red Hat base images (requires login)
+
+- `docker.io/vllm/vllm-openai` — vLLM base image
 - `quay.io/fzdarsky` — Built images
 
+**Production builds (build.sh):**
+
+```bash
+./build.sh cpu              # Build CPU for local arch
+./build.sh cpu-manifest     # Build CPU for both archs + manifest
+./build.sh cuda             # Build CUDA (remote if on arm64)
+./build.sh all              # Build all images
+PUSH=true ./build.sh all    # Build and push to registry
+```
+
+**Development workflow (dev.sh):**
+
+```bash
+./dev.sh build cpu          # Build dev image (deps only, DEV_MODE=true)
+./dev.sh shell cpu          # Shell with vllm-omni bind-mounted
+./dev.sh serve cuda         # Start server with bind-mount
+./dev.sh test cpu           # Run tests
+```
+
 **Long-running operations:**
-- Use `nohup` or `tmux`/`screen` to protect SSH sessions
-- Log output to file: `./build.sh cpu 2>&1 | tee build-cpu.log`
-- For background: `nohup ./build.sh cuda > build-cuda.log 2>&1 &`
+- Remote builds log to `/tmp/build-{cpu,cuda}-{tag}.log`
+- Tail with: `ssh lab-05 tail -f /tmp/build-cuda-latest.log`
+- For background: `nohup ./build.sh cuda > build.log 2>&1 &`
 
 ## Running the Server
 
