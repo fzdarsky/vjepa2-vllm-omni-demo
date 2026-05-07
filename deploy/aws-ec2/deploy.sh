@@ -26,6 +26,7 @@ Usage: $0 <command>
 Commands:
     launch    Launch and deploy (cloud-init pulls images + starts services)
     setup     Check deployment status (services auto-start via cloud-init)
+    redeploy  Pull new image and restart container (without VM reprovisioning)
     status    Show instance status and URLs
     ssh       SSH into the instance
     stop      Stop the instance (preserves data)
@@ -258,7 +259,7 @@ podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
     -e COLLECT_DETAILED_TRACES=all \\
     ${server_image} \\
-    serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
+    vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
     --omni --host 0.0.0.0 --port 8080 \\
     --trust-remote-code --enforce-eager
 USERDATA
@@ -269,7 +270,7 @@ podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
     -e COLLECT_DETAILED_TRACES=all \\
     ${server_image} \\
-    serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
+    vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
     --omni --host 0.0.0.0 --port 8080 \\
     --trust-remote-code --enforce-eager
 USERDATA
@@ -461,6 +462,79 @@ cmd_destroy() {
     echo "Instance terminated"
 }
 
+cmd_redeploy() {
+    local instance_id public_ip accel
+    instance_id=$(get_instance_id)
+    [[ -z "$instance_id" ]] && { echo "No instance found. Run '$0 launch' first."; exit 1; }
+
+    public_ip=$(aws ec2 describe-instances \
+        --region "$AWS_REGION" \
+        --instance-ids "$instance_id" \
+        --query "Reservations[0].Instances[0].PublicIpAddress" \
+        --output text)
+    [[ "$public_ip" == "None" ]] && { echo "Instance not running"; exit 1; }
+
+    accel=$(aws ec2 describe-tags \
+        --region "$AWS_REGION" \
+        --filters "Name=resource-id,Values=$instance_id" "Name=key,Values=Acceleration" \
+        --query "Tags[0].Value" \
+        --output text 2>/dev/null | grep -v "^None$" || echo "cuda")
+
+    local server_image="${REGISTRY}/vllm-omni-jepa-${accel}:latest"
+    local ssh_opts="-o StrictHostKeyChecking=no -o ConnectTimeout=10 -i ~/.ssh/${KEY_NAME}.pem"
+    local ssh_target="ec2-user@${public_ip}"
+
+    echo "Redeploying vLLM-Omni JEPA on $instance_id ($public_ip, $accel)..."
+
+    # Stop and remove old container
+    echo "Stopping existing container..."
+    ssh $ssh_opts $ssh_target "sudo podman stop vllm-omni-jepa 2>/dev/null || true"
+    ssh $ssh_opts $ssh_target "sudo podman rm vllm-omni-jepa 2>/dev/null || true"
+
+    # Pull new image
+    echo "Pulling new image: $server_image"
+    ssh $ssh_opts $ssh_target "sudo podman pull $server_image"
+
+    # Start new container with same config
+    echo "Starting new container..."
+    if [[ "$accel" == "cuda" ]]; then
+        ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
+            --device nvidia.com/gpu=all \
+            -e CUDA_VISIBLE_DEVICES=0 \
+            -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \
+            -e COLLECT_DETAILED_TRACES=all \
+            $server_image \
+            vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
+            --omni --host 0.0.0.0 --port 8080 \
+            --trust-remote-code --enforce-eager"
+    else
+        ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
+            -e VLLM_TARGET_DEVICE=cpu \
+            -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \
+            -e COLLECT_DETAILED_TRACES=all \
+            $server_image \
+            vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
+            --omni --host 0.0.0.0 --port 8080 \
+            --trust-remote-code --enforce-eager"
+    fi
+
+    # Wait for health
+    echo "Waiting for server to be ready..."
+    for i in {1..30}; do
+        if ssh $ssh_opts $ssh_target "curl -sf http://localhost:8080/health" 2>/dev/null; then
+            echo "Server is healthy!"
+            break
+        fi
+        echo "Waiting... ($i/30)"
+        sleep 5
+    done
+
+    echo ""
+    echo "Redeploy complete. URLs:"
+    echo "  Inference: http://$public_ip:8080"
+    echo "  Jaeger:    http://$public_ip:16686"
+}
+
 cmd_setup() {
     local instance_id public_ip accel
     instance_id=$(get_instance_id)
@@ -535,12 +609,13 @@ EOF
 [[ $# -lt 1 ]] && usage
 
 case "$1" in
-    launch)  cmd_launch ;;
-    setup)   cmd_setup ;;
-    status)  cmd_status ;;
-    ssh)     cmd_ssh ;;
-    stop)    cmd_stop ;;
-    start)   cmd_start ;;
-    destroy) cmd_destroy ;;
-    *)       usage ;;
+    launch)   cmd_launch ;;
+    setup)    cmd_setup ;;
+    redeploy) cmd_redeploy ;;
+    status)   cmd_status ;;
+    ssh)      cmd_ssh ;;
+    stop)     cmd_stop ;;
+    start)    cmd_start ;;
+    destroy)  cmd_destroy ;;
+    *)        usage ;;
 esac

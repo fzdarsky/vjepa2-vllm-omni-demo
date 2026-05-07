@@ -59,19 +59,24 @@ pytest tests/ -v
 ## Build Environment
 
 **Dockerfiles:** Canonical Dockerfiles live in `vllm-omni/docker/`:
-- `Dockerfile.cuda` — CUDA image (vLLM 0.20.0 base, GStreamer, OTel)
-- `Dockerfile.cpu` — CPU image (Fedora, multi-arch amd64/arm64)
+
+- `Dockerfile.cuda` — CUDA image (vLLM 0.20.0 base + GStreamer, OTel)
+- `Dockerfile.cpu` — CPU image (vLLM CPU 0.20.0 base + GStreamer, OTel, multi-arch amd64/arm64)
 
 Both support `--build-arg DEV_MODE=true` for development (skips vllm-omni install).
 
+**Important:** vLLM-Omni requires GPU — it doesn't support CPU-only inference. The CPU Dockerfile builds but won't run inference (platform detection fails). Use CUDA image for actual inference.
+
 **Local (MacBook Pro M4 Pro, arm64):**
 - Podman Desktop installed
-- Build CPU images locally, CUDA on remote
+- Build CPU images locally (for CI/testing deps), CUDA on remote
 
 **Remote (lab-05, RHEL10 amd64):**
 - Available via SSH for native x86_64 builds
-- Required for CUDA images (NVIDIA GPU)
+- **No GPU** — only for building amd64 images, not for inference
 - Remote builds create logs at `/tmp/build-*.log` for tailing
+
+**GPU inference:** Requires a machine with NVIDIA GPU (e.g., AWS g6.xlarge with L4)
 
 **Container registries:**
 
@@ -112,7 +117,7 @@ podman run -p 8080:8080 vllm-omni-jepa-cuda
 
 # Different model
 podman run -p 8080:8080 vllm-omni-jepa-cuda \
-    serve facebook/vjepa2-vitg-fpc16-256-ssv2 --omni --host 0.0.0.0 --port 8080 --trust-remote-code --enforce-eager
+    vllm serve facebook/vjepa2-vitg-fpc16-256-ssv2 --omni --host 0.0.0.0 --port 8080 --trust-remote-code --enforce-eager
 
 # With tracing
 podman run -p 8080:8080 \
@@ -153,9 +158,44 @@ Uses OpenTelemetry with standard span names for latency measurement:
 
 Enable via `--otlp-traces-endpoint` or `OTLP_TRACES_ENDPOINT` env var.
 
+## EC2 Deployment
+
+Deployment scripts live in `deploy/aws-ec2/`. Uses a pre-built RHEL 10 bootc AMI with NVIDIA drivers.
+
+```bash
+cd deploy/aws-ec2
+
+# Launch GPU instance (g6.xlarge with L4)
+./deploy.sh launch
+
+# Check status and get URLs
+./deploy.sh status
+
+# Redeploy after code changes (without VM reprovisioning)
+./deploy.sh redeploy
+
+# SSH into instance
+./deploy.sh ssh
+
+# Tear down
+./deploy.sh destroy
+```
+
+**Endpoints after deployment:**
+
+| Service | Port | URL |
+|---------|------|-----|
+| vLLM-Omni API | 8080 | `http://<public-ip>:8080` |
+| Jaeger | 16686 | `http://<public-ip>:16686` |
+| Grafana | 3000 | `http://<public-ip>:3000` |
+| Prometheus | 9090 | `http://<public-ip>:9090` |
+
+See `deploy/aws-ec2/README.md` for full documentation.
+
 ## Key References
 
 - `PLAN.md` — Full scope document with roadmap
 - `docs/diagrams/README.md` — **Read before editing diagrams** (D2 build commands, visual language)
 - `docs/cross-repo-analysis.md` — Interface inventory
 - `vjepa2-demo/benchmark/results/` — Baseline measurements
+- `deploy/aws-ec2/README.md` — EC2 deployment documentation
