@@ -33,6 +33,19 @@ RUN dnf install -y \
     python3 \
     python3-pip \
     cloud-init \
+    # Development and debugging tools
+    rsync \
+    curl \
+    wget \
+    jq \
+    htop \
+    vim-minimal \
+    less \
+    bind-utils \
+    iproute \
+    procps-ng \
+    tar \
+    gzip \
     && dnf clean all
 
 # Enable cloud-init for EC2
