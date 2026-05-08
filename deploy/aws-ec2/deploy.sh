@@ -8,13 +8,13 @@ set -euo pipefail
 # Configuration (override with environment variables)
 AWS_REGION="${AWS_REGION:-eu-central-1}"
 
-# AMI IDs per region (RHEL 10 bootc with NVIDIA drivers)
+# AMI IDs per region (RHEL 10 bootc with NVIDIA drivers + rsync)
 # Function to get AMI for region (avoids bash associative array portability issues)
 get_default_ami() {
     case "$1" in
-        us-east-2)     echo "ami-00e298e49902d7958" ;;  # built 2026-04-28
-        eu-central-1)  echo "ami-0f6454159a1448546" ;;  # copied 2026-05-07
-        eu-west-1)     echo "ami-036e8ad88a7f5adb8" ;;  # copied 2026-05-07
+        us-east-2)     echo "ami-0da7fe69fa0ca9400" ;;  # built 2026-05-07 (with rsync)
+        eu-central-1)  echo "ami-0ec2a957ebb377359" ;;  # copied 2026-05-08
+        eu-west-1)     echo "ami-0929741f451904ed8" ;;  # copied 2026-05-08
         *)             echo "" ;;
     esac
 }
@@ -285,7 +285,7 @@ podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     ${server_image} \\
     vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
     --omni --host 0.0.0.0 --port 8080 \\
-    --trust-remote-code --enforce-eager
+    --trust-remote-code --enforce-eager --skip-tokenizer-init
 USERDATA
     else
         cat <<USERDATA
@@ -296,7 +296,7 @@ podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     ${server_image} \\
     vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
     --omni --host 0.0.0.0 --port 8080 \\
-    --trust-remote-code --enforce-eager
+    --trust-remote-code --enforce-eager --skip-tokenizer-init
 USERDATA
     fi
 
@@ -545,7 +545,7 @@ cmd_redeploy() {
             $server_image \
             vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
             --omni --host 0.0.0.0 --port 8080 \
-            --trust-remote-code --enforce-eager"
+            --trust-remote-code --enforce-eager --skip-tokenizer-init"
     else
         ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
             -e VLLM_TARGET_DEVICE=cpu \
@@ -554,7 +554,7 @@ cmd_redeploy() {
             $server_image \
             vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
             --omni --host 0.0.0.0 --port 8080 \
-            --trust-remote-code --enforce-eager"
+            --trust-remote-code --enforce-eager --skip-tokenizer-init"
     fi
 
     # Wait for health
