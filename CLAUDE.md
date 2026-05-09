@@ -133,20 +133,40 @@ vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 --omni --port 8080 --trust-remote
 
 ## World Model API
 
-Session-based API at `/v1/world/session`. Model is fixed at server startup.
+Session-based API at `/v1/world/*`. Model is fixed at server startup.
+
+**Full workflow:**
 
 ```bash
-# Create session
+# 1. Upload video file (returns URI for session creation)
+curl -X POST http://localhost:8080/v1/world/upload \
+  -F "file=@/path/to/video.mp4"
+# Response: {"video_id": "vid_xxx", "uri": "file:///tmp/storage/vid_xxx.mp4", ...}
+
+# 2. Create session with uploaded video
 curl -X POST http://localhost:8080/v1/world/session \
   -H "Content-Type: application/json" \
-  -d '{"source": {"type": "file", "uri": "file:///input/video.mp4"}}'
+  -d '{
+    "source": {"type": "file", "uri": "file:///tmp/storage/vid_xxx.mp4"},
+    "config": {"num_frames": 16, "stride": 8}
+  }'
+# Response: {"session_id": "sess_xxx", "status": "created", ...}
 
-# Stream predictions (SSE)
-curl -N http://localhost:8080/v1/world/session/{session_id}/predictions
+# 3. Stream predictions (SSE)
+curl -N http://localhost:8080/v1/world/session/{session_id}/predictions \
+  -H "Accept: text/event-stream"
 
-# Stop session
+# 4. Check session status
+curl http://localhost:8080/v1/world/session/{session_id}
+
+# 5. List all sessions
+curl http://localhost:8080/v1/world/sessions
+
+# 6. Stop/delete session
 curl -X DELETE http://localhost:8080/v1/world/session/{session_id}
 ```
+
+**OpenAPI docs:** Available at `http://<host>:8080/docs`
 
 ## Tracing
 

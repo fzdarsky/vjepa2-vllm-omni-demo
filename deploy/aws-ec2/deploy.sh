@@ -7,6 +7,7 @@ set -euo pipefail
 
 # Configuration (override with environment variables)
 AWS_REGION="${AWS_REGION:-eu-central-1}"
+AWS_AZ="${AWS_AZ:-}"  # Empty = let AWS choose, or specify e.g. "eu-central-1a"
 
 # AMI IDs per region (RHEL 10 bootc with NVIDIA drivers + rsync)
 # Function to get AMI for region (avoids bash associative array portability issues)
@@ -51,6 +52,7 @@ Commands:
 
 Environment variables:
     AWS_REGION      AWS region (default: eu-central-1)
+    AWS_AZ          Availability zone (default: auto, e.g. eu-central-1a)
     AMI_ID          Custom bootc AMI ID (uses region default if available)
     INSTANCE_TYPE   EC2 instance type (default: g6.xlarge)
     KEY_NAME        SSH key pair name (default: aws-dev)
@@ -254,7 +256,7 @@ podman pod create --name vllm-jepa \\
 # Start observability services
 echo "Starting observability services..."
 podman run -d --pod vllm-jepa --name otel-collector \\
-    -v \$APP_DIR/configs/otel-collector.yaml:/etc/otel-collector-config.yaml:ro \\
+    -v \$APP_DIR/configs/otel-collector.yaml:/etc/otel-collector-config.yaml:ro,Z \\
     docker.io/otel/opentelemetry-collector:latest \\
     --config=/etc/otel-collector-config.yaml
 
@@ -263,7 +265,7 @@ podman run -d --pod vllm-jepa --name jaeger \\
     docker.io/jaegertracing/all-in-one:latest
 
 podman run -d --pod vllm-jepa --name prometheus \\
-    -v \$APP_DIR/configs/prometheus.yaml:/etc/prometheus/prometheus.yml:ro \\
+    -v \$APP_DIR/configs/prometheus.yaml:/etc/prometheus/prometheus.yml:ro,Z \\
     docker.io/prom/prometheus:latest
 
 podman run -d --pod vllm-jepa --name grafana \\
@@ -346,6 +348,7 @@ cmd_launch() {
 
     echo "Configuration:"
     echo "  Region:        $AWS_REGION"
+    echo "  AZ:            ${AWS_AZ:-auto}"
     echo "  Instance type: $INSTANCE_TYPE"
     echo "  Spot:          $USE_SPOT"
     echo "  Acceleration:  $accel"
@@ -370,6 +373,12 @@ cmd_launch() {
         --query "Instances[0].InstanceId"
         --output text
     )
+
+    # Add availability zone if specified
+    if [[ -n "$AWS_AZ" ]]; then
+        run_args+=(--placement "AvailabilityZone=$AWS_AZ")
+        echo "Using availability zone: $AWS_AZ"
+    fi
 
     # Add spot instance configuration if enabled
     if [[ "$USE_SPOT" == "true" ]]; then
