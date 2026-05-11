@@ -196,9 +196,9 @@ USERDATA
     cat <<USERDATA
 
 # Pull container images
+# Note: otel-collector skipped - Jaeger has built-in OTLP receiver
 echo "Pulling container images..."
 podman pull ${server_image}
-podman pull docker.io/otel/opentelemetry-collector:latest
 podman pull docker.io/prom/prometheus:latest
 podman pull docker.io/jaegertracing/all-in-one:latest
 podman pull docker.io/grafana/grafana:latest
@@ -215,7 +215,7 @@ receivers:
 
 exporters:
   otlp/jaeger:
-    endpoint: jaeger:4317
+    endpoint: localhost:4317
     tls:
       insecure: true
   prometheus:
@@ -254,12 +254,9 @@ podman pod create --name vllm-jepa \\
     -p 4317:4317
 
 # Start observability services
+# Note: Jaeger all-in-one has built-in OTLP receiver on 4317
+# We skip otel-collector to avoid port conflict in pod networking
 echo "Starting observability services..."
-podman run -d --pod vllm-jepa --name otel-collector \\
-    -v \$APP_DIR/configs/otel-collector.yaml:/etc/otel-collector-config.yaml:ro,Z \\
-    docker.io/otel/opentelemetry-collector:latest \\
-    --config=/etc/otel-collector-config.yaml
-
 podman run -d --pod vllm-jepa --name jaeger \\
     -e COLLECTOR_OTLP_ENABLED=true \\
     docker.io/jaegertracing/all-in-one:latest
@@ -270,6 +267,8 @@ podman run -d --pod vllm-jepa --name prometheus \\
 
 podman run -d --pod vllm-jepa --name grafana \\
     -e GF_SECURITY_ADMIN_PASSWORD=admin \\
+    -e GF_AUTH_ANONYMOUS_ENABLED=true \\
+    -e GF_AUTH_ANONYMOUS_ORG_ROLE=Admin \\
     docker.io/grafana/grafana:latest
 
 # Start inference server
@@ -282,23 +281,25 @@ USERDATA
 podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     --device nvidia.com/gpu=all \\
     -e CUDA_VISIBLE_DEVICES=0 \\
-    -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
-    -e COLLECT_DETAILED_TRACES=all \\
+    -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
+    -e OTEL_SERVICE_NAME=vllm-omni-jepa \\
     ${server_image} \\
     vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
     --omni --host 0.0.0.0 --port 8080 \\
-    --trust-remote-code --enforce-eager --skip-tokenizer-init
+    --trust-remote-code --enforce-eager --skip-tokenizer-init \\
+    --otlp-traces-endpoint http://localhost:4317
 USERDATA
     else
         cat <<USERDATA
 podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
     -e VLLM_TARGET_DEVICE=cpu \\
-    -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
-    -e COLLECT_DETAILED_TRACES=all \\
+    -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
+    -e OTEL_SERVICE_NAME=vllm-omni-jepa \\
     ${server_image} \\
     vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
     --omni --host 0.0.0.0 --port 8080 \\
-    --trust-remote-code --enforce-eager --skip-tokenizer-init
+    --trust-remote-code --enforce-eager --skip-tokenizer-init \\
+    --otlp-traces-endpoint http://localhost:4317
 USERDATA
     fi
 
@@ -393,6 +394,24 @@ cmd_launch() {
     instance_id=$(aws ec2 run-instances "${run_args[@]}")
 
     echo "Instance launched: $instance_id"
+
+    # Tag the spot request (if using spot) so we can find it during cleanup
+    if [[ "$USE_SPOT" == "true" ]]; then
+        local spot_request_id
+        spot_request_id=$(aws ec2 describe-spot-instance-requests \
+            --region "$AWS_REGION" \
+            --filters "Name=instance-id,Values=$instance_id" \
+            --query "SpotInstanceRequests[0].SpotInstanceRequestId" \
+            --output text 2>/dev/null | grep -v "^None$" || true)
+        if [[ -n "$spot_request_id" ]]; then
+            aws ec2 create-tags \
+                --region "$AWS_REGION" \
+                --resources "$spot_request_id" \
+                --tags "Key=Name,Value=vllm-omni-jepa" >/dev/null 2>&1 || true
+            echo "Tagged spot request: $spot_request_id"
+        fi
+    fi
+
     echo "Waiting for public IP..."
 
     local public_ip=""
@@ -500,10 +519,56 @@ cmd_start() {
     echo "Instance starting. Run '$0 status' to get new IP."
 }
 
+cancel_spot_requests() {
+    # Cancel any spot instance requests associated with our instances or still pending
+    # This prevents orphaned spot requests from launching new instances after destroy
+
+    local instance_id="${1:-}"
+    local spot_request_ids=""
+
+    if [[ -n "$instance_id" ]]; then
+        # Find spot request for this specific instance
+        spot_request_ids=$(aws ec2 describe-spot-instance-requests \
+            --region "$AWS_REGION" \
+            --filters "Name=instance-id,Values=$instance_id" \
+            --query "SpotInstanceRequests[*].SpotInstanceRequestId" \
+            --output text 2>/dev/null || true)
+    fi
+
+    # Also find any open/active spot requests (not yet fulfilled or pending)
+    # These could be lingering from failed launches
+    local pending_requests
+    pending_requests=$(aws ec2 describe-spot-instance-requests \
+        --region "$AWS_REGION" \
+        --filters "Name=state,Values=open,active" \
+        --query "SpotInstanceRequests[?Tags[?Key=='Name' && Value=='vllm-omni-jepa']].SpotInstanceRequestId" \
+        --output text 2>/dev/null || true)
+
+    # Combine both lists (dedup via sort -u)
+    spot_request_ids=$(echo "$spot_request_ids $pending_requests" | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ')
+
+    if [[ -n "${spot_request_ids// /}" ]]; then
+        echo "Cancelling spot instance requests: $spot_request_ids"
+        aws ec2 cancel-spot-instance-requests \
+            --region "$AWS_REGION" \
+            --spot-instance-request-ids $spot_request_ids >/dev/null 2>&1 || true
+        echo "Spot requests cancelled"
+    fi
+}
+
 cmd_destroy() {
     local instance_id
     instance_id=$(get_instance_id)
-    [[ -z "$instance_id" ]] && { echo "No instance found"; exit 0; }
+
+    # Always try to cancel spot requests, even if no instance found
+    # (handles case where spot request exists but instance was terminated separately)
+    echo "Checking for spot instance requests..."
+    cancel_spot_requests "${instance_id:-}"
+
+    if [[ -z "$instance_id" ]]; then
+        echo "No instance found"
+        exit 0
+    fi
 
     echo "Terminating $instance_id..."
     aws ec2 terminate-instances --region "$AWS_REGION" --instance-ids "$instance_id" >/dev/null
@@ -544,26 +609,29 @@ cmd_redeploy() {
     ssh $ssh_opts $ssh_target "sudo podman pull $server_image"
 
     # Start new container with same config
+    # Note: Jaeger all-in-one has built-in OTLP receiver on 4317, so we send traces directly
     echo "Starting new container..."
     if [[ "$accel" == "cuda" ]]; then
         ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
             --device nvidia.com/gpu=all \
             -e CUDA_VISIBLE_DEVICES=0 \
-            -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \
-            -e COLLECT_DETAILED_TRACES=all \
+            -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \
+            -e OTEL_SERVICE_NAME=vllm-omni-jepa \
             $server_image \
             vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
             --omni --host 0.0.0.0 --port 8080 \
-            --trust-remote-code --enforce-eager --skip-tokenizer-init"
+            --trust-remote-code --enforce-eager --skip-tokenizer-init \
+            --otlp-traces-endpoint http://localhost:4317"
     else
         ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
             -e VLLM_TARGET_DEVICE=cpu \
-            -e OTLP_TRACES_ENDPOINT=http://localhost:4317 \
-            -e COLLECT_DETAILED_TRACES=all \
+            -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \
+            -e OTEL_SERVICE_NAME=vllm-omni-jepa \
             $server_image \
             vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
             --omni --host 0.0.0.0 --port 8080 \
-            --trust-remote-code --enforce-eager --skip-tokenizer-init"
+            --trust-remote-code --enforce-eager --skip-tokenizer-init \
+            --otlp-traces-endpoint http://localhost:4317"
     fi
 
     # Wait for health
