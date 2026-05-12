@@ -41,3 +41,4 @@ docs/diagrams/*.png
 
 # Claude Code memory
 .claude/
+.superpowers/
