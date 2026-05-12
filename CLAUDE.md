@@ -180,7 +180,7 @@ Enable via `--otlp-traces-endpoint` or `OTLP_TRACES_ENDPOINT` env var.
 
 ## EC2 Deployment
 
-Deployment scripts live in `deploy/aws-ec2/`. Uses a pre-built RHEL 10 bootc AMI with NVIDIA drivers.
+Deployment scripts live in `deploy/aws-ec2/`. Uses a pre-built RHEL 10 bootc AMI with NVIDIA drivers and podman-compose.
 
 ```bash
 cd deploy/aws-ec2
@@ -188,11 +188,11 @@ cd deploy/aws-ec2
 # Launch GPU instance (g6.xlarge with L4)
 ./deploy.sh launch
 
+# Deploy services with podman-compose (after instance is ready)
+./deploy.sh compose
+
 # Check status and get URLs
 ./deploy.sh status
-
-# Redeploy after code changes (without VM reprovisioning)
-./deploy.sh redeploy
 
 # SSH into instance
 ./deploy.sh ssh
@@ -201,14 +201,33 @@ cd deploy/aws-ec2
 ./deploy.sh destroy
 ```
 
+**Manual compose deployment (on instance):**
+
+```bash
+cd /home/ec2-user/vllm-jepa
+# Use sudo for rootful podman - required for SELinux volume labeling (:z mounts)
+sudo podman-compose --profile cuda --profile observability up -d
+```
+
 **Endpoints after deployment:**
 
 | Service | Port | URL |
 |---------|------|-----|
-| vLLM-Omni API | 8080 | `http://<public-ip>:8080` |
+| Web UI | 443 | `https://<public-ip>` |
+| vLLM-Omni API | 8443 | `https://<public-ip>:8443` |
 | Jaeger | 16686 | `http://<public-ip>:16686` |
 | Grafana | 3000 | `http://<public-ip>:3000` |
 | Prometheus | 9090 | `http://<public-ip>:9090` |
+
+**Note:** Self-signed certificate - browser will show security warning.
+
+**SSH troubleshooting:** If SSH times out, use EC2 Instance Connect:
+```bash
+ssh-keygen -y -f ~/.ssh/aws-dev.pem | aws ec2-instance-connect send-ssh-public-key \
+  --region eu-central-1 --instance-id <instance-id> \
+  --instance-os-user ec2-user --ssh-public-key file:///dev/stdin
+ssh -i ~/.ssh/aws-dev.pem ec2-user@<public-ip>
+```
 
 See `deploy/aws-ec2/README.md` for full documentation.
 
