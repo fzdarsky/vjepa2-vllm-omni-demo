@@ -139,8 +139,8 @@ ensure_security_group() {
             --query "GroupId" \
             --output text)
 
-        # SSH, API (HTTP+HTTPS), Grafana, Prometheus, Jaeger
-        for port in 22 8080 8443 3000 9090 16686; do
+        # SSH, UI (HTTPS), API (HTTP+HTTPS), Grafana, Prometheus, Jaeger
+        for port in 22 443 8080 8443 3000 9090 16686; do
             aws ec2 authorize-security-group-ingress \
                 --region "$AWS_REGION" \
                 --group-id "$sg_id" \
@@ -167,10 +167,11 @@ echo "=== vLLM-Omni JEPA Deployment ==="
 echo "Acceleration: ${accel}"
 date
 
-# Create app directory
+# Create app directory and storage for video uploads
 APP_DIR=/home/ec2-user/vllm-jepa
 mkdir -p \$APP_DIR/configs
-chown -R ec2-user:ec2-user \$APP_DIR
+mkdir -p /tmp/storage
+chown -R ec2-user:ec2-user \$APP_DIR /tmp/storage
 
 USERDATA
 
@@ -202,6 +203,7 @@ podman pull ${server_image}
 podman pull docker.io/prom/prometheus:latest
 podman pull docker.io/jaegertracing/all-in-one:latest
 podman pull docker.io/grafana/grafana:latest
+podman pull ${REGISTRY}/vllm-omni-jepa-ui:latest
 
 # Create OTel collector config
 cat > \$APP_DIR/configs/otel-collector.yaml <<'OTELCONFIG'
@@ -241,13 +243,95 @@ scrape_configs:
     static_configs:
       - targets: ['otel-collector:8888']
   - job_name: 'vllm'
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
     static_configs:
-      - targets: ['vllm-omni-jepa:8080']
+      - targets: ['vllm-omni-jepa:8443']
 PROMCONFIG
+
+# Create nginx config for UI reverse proxy
+cat > \$APP_DIR/configs/nginx.conf <<'NGINXCONFIG'
+worker_processes auto;
+error_log /var/log/nginx/error.log;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    log_format main '\$remote_addr - \$remote_user [\$time_local] "\$request" '
+                    '\$status \$body_bytes_sent "\$http_referer" '
+                    '"\$http_user_agent"';
+
+    access_log /var/log/nginx/access.log main;
+
+    sendfile on;
+    tcp_nopush on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+
+    # Increase max upload size for video files
+    client_max_body_size 500M;
+
+    server {
+        listen 443 ssl;
+        server_name localhost;
+
+        ssl_certificate /certs/server.crt;
+        ssl_certificate_key /certs/server.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+
+        # Serve static files
+        location / {
+            root /opt/app-root/src;
+            index index.html;
+            try_files \$uri \$uri/ /index.html;
+        }
+
+        # Proxy API requests to vllm-omni backend (localhost in pod)
+        location /api/ {
+            proxy_pass https://localhost:8443/;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$host;
+            proxy_set_header X-Real-IP \$remote_addr;
+            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_set_header Connection "";
+
+            # Trust self-signed cert from backend
+            proxy_ssl_verify off;
+
+            # SSE support
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_read_timeout 86400s;
+        }
+
+        # CORS headers for API
+        add_header Access-Control-Allow-Origin *;
+        add_header Access-Control-Allow-Methods "GET, POST, DELETE, OPTIONS";
+        add_header Access-Control-Allow-Headers "Content-Type, Authorization";
+    }
+}
+NGINXCONFIG
+
+# Generate self-signed TLS certificate
+echo "Generating TLS certificate..."
+mkdir -p \$APP_DIR/certs
+PUBLIC_IP=\$(curl -sf http://169.254.169.254/latest/meta-data/public-ipv4)
+openssl req -x509 -newkey rsa:4096 -keyout \$APP_DIR/certs/server.key -out \$APP_DIR/certs/server.crt -days 365 -nodes \
+    -subj "/CN=\$PUBLIC_IP/O=vLLM-Omni-JEPA/C=US" \
+    -addext "subjectAltName=IP:\$PUBLIC_IP"
+chown -R ec2-user:ec2-user \$APP_DIR/certs
 
 # Create pod for networking
 podman pod create --name vllm-jepa \\
-    -p 8080:8080 \\
+    -p 443:443 \\
+    -p 8443:8443 \\
     -p 3000:3000 \\
     -p 9090:9090 \\
     -p 16686:16686 \\
@@ -279,40 +363,57 @@ USERDATA
     if [[ "$accel" == "cuda" ]]; then
         cat <<USERDATA
 podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
+    --cpus 3.9 --memory 14g \\
     --device nvidia.com/gpu=all \\
+    -v /tmp/storage:/tmp/storage:Z \\
+    -v \$APP_DIR/certs:/certs:ro,Z \\
     -e CUDA_VISIBLE_DEVICES=0 \\
+    -e XDG_RUNTIME_DIR=/tmp \\
     -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
     -e OTEL_SERVICE_NAME=vllm-omni-jepa \\
     ${server_image} \\
     vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
-    --omni --host 0.0.0.0 --port 8080 \\
+    --omni --host 0.0.0.0 --port 8443 \\
     --trust-remote-code --enforce-eager --skip-tokenizer-init \\
-    --otlp-traces-endpoint http://localhost:4317
+    --otlp-traces-endpoint http://localhost:4317 \\
+    --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt
 USERDATA
     else
         cat <<USERDATA
 podman run -d --pod vllm-jepa --name vllm-omni-jepa \\
+    --cpus 3.9 --memory 14g \\
+    -v /tmp/storage:/tmp/storage:Z \\
+    -v \$APP_DIR/certs:/certs:ro,Z \\
     -e VLLM_TARGET_DEVICE=cpu \\
+    -e XDG_RUNTIME_DIR=/tmp \\
     -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \\
     -e OTEL_SERVICE_NAME=vllm-omni-jepa \\
     ${server_image} \\
     vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \\
-    --omni --host 0.0.0.0 --port 8080 \\
+    --omni --host 0.0.0.0 --port 8443 \\
     --trust-remote-code --enforce-eager --skip-tokenizer-init \\
-    --otlp-traces-endpoint http://localhost:4317
+    --otlp-traces-endpoint http://localhost:4317 \\
+    --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt
 USERDATA
     fi
 
-    cat <<'USERDATA'
+    cat <<USERDATA
+
+# Start UI (nginx reverse proxy)
+echo "Starting UI..."
+podman run -d --pod vllm-jepa --name ui \\
+    -v \$APP_DIR/configs/nginx.conf:/etc/nginx/nginx.conf:ro,Z \\
+    -v \$APP_DIR/certs:/certs:ro,Z \\
+    ${REGISTRY}/vllm-omni-jepa-ui:latest
 
 # Wait for server health
 echo "Waiting for server to be ready..."
 for i in {1..60}; do
-    if curl -sf http://localhost:8080/health >/dev/null 2>&1; then
+    if curl -sfk https://localhost:8443/health >/dev/null 2>&1; then
         echo "Server is ready!"
         break
     fi
-    echo "Waiting... ($i/60)"
+    echo "Waiting... (\$i/60)"
     sleep 5
 done
 
@@ -475,9 +576,11 @@ cmd_status() {
         cat <<EOF
 
 URLs:
-  Inference: http://$public_ip:8080
+  Inference: https://$public_ip:8443
   Grafana:   http://$public_ip:3000
   Jaeger:    http://$public_ip:16686
+
+Note: Self-signed certificate - browser will show security warning.
 EOF
     fi
 }
@@ -608,36 +711,49 @@ cmd_redeploy() {
     echo "Pulling new image: $server_image"
     ssh $ssh_opts $ssh_target "sudo podman pull $server_image"
 
+    # Ensure storage directory exists (for video uploads)
+    ssh $ssh_opts $ssh_target "sudo mkdir -p /tmp/storage"
+
     # Start new container with same config
     # Note: Jaeger all-in-one has built-in OTLP receiver on 4317, so we send traces directly
     echo "Starting new container..."
     if [[ "$accel" == "cuda" ]]; then
         ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
+            --cpus 3.9 --memory 14g \
             --device nvidia.com/gpu=all \
+            -v /tmp/storage:/tmp/storage:Z \
+            -v /home/ec2-user/vllm-jepa/certs:/certs:ro,Z \
             -e CUDA_VISIBLE_DEVICES=0 \
+            -e XDG_RUNTIME_DIR=/tmp \
             -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \
             -e OTEL_SERVICE_NAME=vllm-omni-jepa \
             $server_image \
             vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
-            --omni --host 0.0.0.0 --port 8080 \
+            --omni --host 0.0.0.0 --port 8443 \
             --trust-remote-code --enforce-eager --skip-tokenizer-init \
-            --otlp-traces-endpoint http://localhost:4317"
+            --otlp-traces-endpoint http://localhost:4317 \
+            --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt"
     else
         ssh $ssh_opts $ssh_target "sudo podman run -d --pod vllm-jepa --name vllm-omni-jepa \
+            --cpus 3.9 --memory 14g \
+            -v /tmp/storage:/tmp/storage:Z \
+            -v /home/ec2-user/vllm-jepa/certs:/certs:ro,Z \
             -e VLLM_TARGET_DEVICE=cpu \
+            -e XDG_RUNTIME_DIR=/tmp \
             -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4317 \
             -e OTEL_SERVICE_NAME=vllm-omni-jepa \
             $server_image \
             vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2 \
-            --omni --host 0.0.0.0 --port 8080 \
+            --omni --host 0.0.0.0 --port 8443 \
             --trust-remote-code --enforce-eager --skip-tokenizer-init \
-            --otlp-traces-endpoint http://localhost:4317"
+            --otlp-traces-endpoint http://localhost:4317 \
+            --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt"
     fi
 
     # Wait for health
     echo "Waiting for server to be ready..."
     for i in {1..30}; do
-        if ssh $ssh_opts $ssh_target "curl -sf http://localhost:8080/health" 2>/dev/null; then
+        if ssh $ssh_opts $ssh_target "curl -sfk https://localhost:8443/health" 2>/dev/null; then
             echo "Server is healthy!"
             break
         fi
@@ -647,7 +763,7 @@ cmd_redeploy() {
 
     echo ""
     echo "Redeploy complete. URLs:"
-    echo "  Inference: http://$public_ip:8080"
+    echo "  Inference: https://$public_ip:8443"
     echo "  Jaeger:    http://$public_ip:16686"
 }
 
@@ -696,7 +812,7 @@ cmd_setup() {
 
     # Check server health
     echo "Checking server health..."
-    if ssh $ssh_opts $ssh_target "curl -sf http://localhost:8080/health" 2>/dev/null; then
+    if ssh $ssh_opts $ssh_target "curl -sfk https://localhost:8443/health" 2>/dev/null; then
         echo "Server is healthy!"
     else
         echo "Server not yet ready. Monitor deployment:"
@@ -711,14 +827,104 @@ IP:         $public_ip
 Accel:      $accel
 
 URLs:
-  Inference: http://$public_ip:8080
+  Inference: https://$public_ip:8443
   Grafana:   http://$public_ip:3000
   Jaeger:    http://$public_ip:16686
+
+Note: Self-signed certificate - browser will show security warning.
 
 Monitor deployment:
   ./deploy.sh ssh
   sudo tail -f /var/log/vllm-omni-jepa-deploy.log
 EOF
+}
+
+cmd_compose() {
+    local instance_id public_ip accel
+    instance_id=$(get_instance_id)
+    [[ -z "$instance_id" ]] && { echo "No instance found. Run '$0 launch' first."; exit 1; }
+
+    public_ip=$(aws ec2 describe-instances \
+        --region "$AWS_REGION" \
+        --instance-ids "$instance_id" \
+        --query "Reservations[0].Instances[0].PublicIpAddress" \
+        --output text)
+    [[ "$public_ip" == "None" ]] && { echo "Instance not running"; exit 1; }
+
+    accel=$(aws ec2 describe-tags \
+        --region "$AWS_REGION" \
+        --filters "Name=resource-id,Values=$instance_id" "Name=key,Values=Acceleration" \
+        --query "Tags[0].Value" \
+        --output text 2>/dev/null | grep -v "^None$" || echo "cuda")
+
+    local ssh_opts="-o StrictHostKeyChecking=no -o ConnectTimeout=60 -o ServerAliveInterval=10 -i ~/.ssh/${KEY_NAME}.pem"
+    local ssh_target="ec2-user@${public_ip}"
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+    echo "Deploying with podman-compose on $instance_id ($public_ip, $accel)..."
+
+    # Copy compose files first (before stopping anything)
+    echo "Copying compose files..."
+    ssh $ssh_opts "$ssh_target" "mkdir -p /home/ec2-user/vllm-jepa/configs /home/ec2-user/vllm-jepa/certs && sudo mkdir -p /tmp/storage"
+    scp $ssh_opts "$script_dir/compose.yaml" "$ssh_target:/home/ec2-user/vllm-jepa/"
+    scp $ssh_opts "$script_dir/configs/prometheus.yaml" "$ssh_target:/home/ec2-user/vllm-jepa/configs/" 2>/dev/null || true
+    scp $ssh_opts "$script_dir/configs/nginx.conf" "$ssh_target:/home/ec2-user/vllm-jepa/configs/" 2>/dev/null || true
+
+    # Generate self-signed TLS certificate if not exists
+    echo "Generating TLS certificate..."
+    ssh $ssh_opts "$ssh_target" "
+        cd /home/ec2-user/vllm-jepa/certs
+        if [[ ! -f server.crt ]]; then
+            openssl req -x509 -newkey rsa:4096 -keyout server.key -out server.crt -days 365 -nodes \
+                -subj '/CN=${public_ip}/O=vLLM-Omni-JEPA/C=US' \
+                -addext 'subjectAltName=IP:${public_ip}'
+            echo 'Certificate generated'
+        else
+            echo 'Certificate already exists'
+        fi
+    "
+
+    # Stop existing containers, pull images, start compose - all in one SSH session
+    echo "Deploying services..."
+    ssh $ssh_opts "$ssh_target" "
+        set -e
+        echo 'Stopping existing containers...'
+        sudo podman pod stop vllm-jepa 2>/dev/null || true
+        sudo podman pod rm -f vllm-jepa 2>/dev/null || true
+        sudo podman-compose -f /home/ec2-user/vllm-jepa/compose.yaml down 2>/dev/null || true
+
+        echo 'Pulling images...'
+        sudo podman pull quay.io/fzdarsky/vllm-omni-jepa-${accel}:latest
+        sudo podman pull quay.io/fzdarsky/vllm-omni-jepa-ui:latest
+
+        echo 'Starting services...'
+        cd /home/ec2-user/vllm-jepa
+        sudo podman-compose --profile ${accel} --profile observability up -d
+
+        echo 'Services started'
+        sudo podman ps
+    "
+
+    # Wait for health (HTTPS)
+    echo "Waiting for server to be ready..."
+    for i in {1..30}; do
+        if curl -sfk --connect-timeout 5 "https://$public_ip:8443/health" 2>/dev/null; then
+            echo "Server is healthy!"
+            break
+        fi
+        echo "Waiting... ($i/30)"
+        sleep 5
+    done
+
+    echo ""
+    echo "Compose deployment complete. URLs:"
+    echo "  Web UI:    https://$public_ip"
+    echo "  API:       https://$public_ip:8443"
+    echo "  Jaeger:    http://$public_ip:16686"
+    echo "  Grafana:   http://$public_ip:3000"
+    echo ""
+    echo "Note: Self-signed certificate - browser will show security warning."
 }
 
 # Main
@@ -728,6 +934,7 @@ case "$1" in
     launch)   cmd_launch ;;
     setup)    cmd_setup ;;
     redeploy) cmd_redeploy ;;
+    compose)  cmd_compose ;;
     status)   cmd_status ;;
     ssh)      cmd_ssh ;;
     stop)     cmd_stop ;;

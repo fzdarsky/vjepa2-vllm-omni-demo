@@ -7,25 +7,18 @@ Deploy the vLLM-Omni JEPA inference server to AWS EC2 with full observability st
 - AWS CLI configured with appropriate credentials
 - An existing EC2 key pair (default: `aws-dev`)
 - `jq` installed for parsing JSON output
-- Custom bootc AMI with NVIDIA drivers (see `../bootc/README.md`)
+- Custom bootc AMI with NVIDIA drivers and podman-compose (see `../bootc/README.md`)
 
 ## Quick Start
 
 ```bash
 cd deploy/aws-ec2
 
-# First, build a custom AMI (one-time, see ../bootc/)
-cd ../bootc && ./build-ami.sh
-# Note the AMI ID from the output
-
 # GPU deployment (default: g6.xlarge with L4 GPU)
-AMI_ID=ami-xxx ./deploy.sh launch
+./deploy.sh launch
 
-# CPU-only deployment
-AMI_ID=ami-xxx INSTANCE_TYPE=m5.xlarge ./deploy.sh launch
-
-# GPU instance with CPU inference (A/B testing)
-AMI_ID=ami-xxx ACCELERATION=cpu ./deploy.sh launch
+# Wait for cloud-init to complete, then deploy with compose
+./deploy.sh compose
 
 # Check status
 ./deploy.sh status
@@ -41,7 +34,8 @@ AMI_ID=ami-xxx ACCELERATION=cpu ./deploy.sh launch
 
 | Command | Description |
 |---------|-------------|
-| `launch` | Launch a new instance |
+| `launch` | Launch a new instance (cloud-init pulls images) |
+| `compose` | Deploy services with podman-compose |
 | `status` | Show instance status and URLs |
 | `ssh` | SSH into the instance |
 | `stop` | Stop the instance (preserves data) |
@@ -75,10 +69,13 @@ After deployment (~3 minutes with custom AMI):
 
 | Service | Port | URL |
 |---------|------|-----|
-| vLLM-Omni API | 8080 | `http://<public-ip>:8080` |
+| Web UI | 443 | `https://<public-ip>` |
+| vLLM-Omni API | 8443 | `https://<public-ip>:8443` |
 | Grafana | 3000 | `http://<public-ip>:3000` |
 | Jaeger | 16686 | `http://<public-ip>:16686` |
 | Prometheus | 9090 | `http://<public-ip>:9090` |
+
+**Note:** Self-signed certificate - browser will show security warning.
 
 ## GPU Instance Options
 
@@ -114,8 +111,8 @@ Benefits:
 ./deploy.sh ssh
 sudo tail -f /var/log/vllm-omni-jepa-deploy.log
 
-# Check container status
-podman ps
+# Check container status (use sudo - containers run rootful for SELinux volume labeling)
+sudo podman ps
 
 # Check GPU status
 nvidia-smi
@@ -125,12 +122,32 @@ nvidia-smi
 
 The deployment includes:
 
-1. **vLLM-Omni JEPA Server** - V-JEPA inference with GStreamer video processing
-2. **OpenTelemetry Collector** - Telemetry collection and routing
-3. **Prometheus** - Metrics storage
-4. **Jaeger** - Distributed tracing
+1. **Web UI** - nginx reverse proxy serving the frontend (HTTPS on 443)
+2. **vLLM-Omni JEPA Server** - V-JEPA inference with GStreamer video processing (HTTPS on 8443)
+3. **OpenTelemetry Collector** - Telemetry collection and routing
+4. **Prometheus** - Metrics storage
+5. **Jaeger** - Distributed tracing
+6. **Grafana** - Metrics visualization
 
-All services run as Podman containers orchestrated via `podman compose`.
+All services run as Podman containers orchestrated via `podman-compose`.
+
+## Compose Profiles
+
+| Profile | Services |
+|---------|----------|
+| `cuda` | vllm-omni-jepa-cuda, ui |
+| `cpu` | vllm-omni-jepa-cpu, ui |
+| `observability` | otel-collector, jaeger, prometheus, grafana |
+
+**Usage:**
+
+```bash
+# GPU with observability (use sudo for SELinux volume labeling)
+sudo podman-compose --profile cuda --profile observability up -d
+
+# CPU with observability
+sudo podman-compose --profile cpu --profile observability up -d
+```
 
 ## Troubleshooting
 
