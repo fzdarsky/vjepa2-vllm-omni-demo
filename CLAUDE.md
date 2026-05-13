@@ -69,28 +69,32 @@ Both support `--build-arg DEV_MODE=true` for development (skips vllm-omni instal
 
 **Local (MacBook Pro M4 Pro, arm64):**
 - Podman Desktop installed
-- Build CPU images locally (for CI/testing deps), CUDA on remote
+- Orchestrates remote builds via rsync + SSH
 
-**Remote (lab-05, RHEL10 amd64):**
-- Available via SSH for native x86_64 builds
-- **No GPU** — only for building amd64 images, not for inference
-- Remote builds create logs at `/tmp/build-*.log` for tailing
+**Remote build hosts:**
 
-**GPU inference:** Requires a machine with NVIDIA GPU (e.g., AWS g6.xlarge with L4)
+- **lab-05** (RHEL10 amd64) — For amd64 image builds, no GPU
+- **spark-2** (Fedora 43 arm64) — For arm64 CUDA builds, has NVIDIA GB10 GPU (requires VPN)
+
+Remote builds create logs at `/tmp/build-*.log` for tailing.
+
+**GPU inference:** Requires a machine with NVIDIA GPU (e.g., AWS g6.xlarge with L4, or spark-2)
 
 **Container registries:**
 
 - `docker.io/vllm/vllm-openai` — vLLM base image
-- `quay.io/fzdarsky` — Built images
+- `quay.io/fzdarsky` — Built images (multi-arch manifests)
 
 **Production builds (build.sh):**
 
 ```bash
 ./build.sh cpu              # Build CPU for local arch
 ./build.sh cpu-manifest     # Build CPU for both archs + manifest
-./build.sh cuda             # Build CUDA (remote if on arm64)
-./build.sh all              # Build all images
-PUSH=true ./build.sh all    # Build and push to registry
+./build.sh cuda             # Build CUDA on both archs (lab-05 + spark-2)
+./build.sh cuda-manifest    # Build CUDA + push + manifest
+./build.sh ui               # Build UI on both archs
+./build.sh ui-manifest      # Build UI + push + manifest
+./build.sh all              # Build all images with manifests
 ```
 
 **Development workflow (dev.sh):**

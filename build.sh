@@ -16,7 +16,8 @@
 #   REGISTRY:    Container registry (default: quay.io/fzdarsky)
 #   TAG:         Image tag (default: latest)
 #   PUSH:        Push to registry after build (default: false)
-#   REMOTE_HOST: SSH host for remote CUDA builds (default: lab-05)
+#   REMOTE_AMD64_HOST: SSH host for amd64 builds (default: lab-05)
+#   REMOTE_ARM64_HOST: SSH host for arm64 CUDA builds (default: spark-2)
 #
 # Note: For long-running remote builds, protect your session:
 #   nohup ./build.sh cuda > build.log 2>&1 &
@@ -27,7 +28,8 @@ set -e
 REGISTRY=${REGISTRY:-quay.io/fzdarsky}
 TAG=${TAG:-latest}
 PUSH=${PUSH:-false}
-REMOTE_HOST=${REMOTE_HOST:-lab-05}
+REMOTE_AMD64_HOST=${REMOTE_AMD64_HOST:-lab-05}
+REMOTE_ARM64_HOST=${REMOTE_ARM64_HOST:-spark-2}
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Colors for output
@@ -83,16 +85,16 @@ build_cpu() {
         log_info "Syncing project to remote host for amd64 build..."
         rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
             --exclude='facebook-vjepa2' --exclude='notes' \
-            "$SCRIPT_DIR/" "${REMOTE_HOST}:~/vllm-jepa-research/"
+            "$SCRIPT_DIR/" "${REMOTE_AMD64_HOST}:~/vllm-jepa-research/"
 
         local remote_log="/tmp/build-cpu-amd64-${TAG}.log"
-        log_info "Building ${image_base}:amd64-${TAG} on ${REMOTE_HOST}..."
-        log_info "Remote log: ${REMOTE_HOST}:${remote_log}"
-        log_info "Tail with: ssh ${REMOTE_HOST} tail -f ${remote_log}"
+        log_info "Building ${image_base}:amd64-${TAG} on ${REMOTE_AMD64_HOST}..."
+        log_info "Remote log: ${REMOTE_AMD64_HOST}:${remote_log}"
+        log_info "Tail with: ssh ${REMOTE_AMD64_HOST} tail -f ${remote_log}"
 
         # Run build in background with nohup, wait for completion
         # Pass SETUPTOOLS_SCM_PRETEND_VERSION since .git is excluded from rsync
-        ssh "${REMOTE_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
+        ssh "${REMOTE_AMD64_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
             export SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} && \
             nohup podman build -f docker/Dockerfile.cpu \
             --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} \
@@ -124,9 +126,9 @@ build_cpu_manifest() {
 
     # Pull remote amd64 image if we're on arm64
     if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-        log_info "Pulling amd64 image from ${REMOTE_HOST}..."
+        log_info "Pulling amd64 image from ${REMOTE_AMD64_HOST}..."
         # Save on remote, transfer, load locally
-        ssh "${REMOTE_HOST}" "podman save ${image_base}:amd64-${TAG}" | \
+        ssh "${REMOTE_AMD64_HOST}" "podman save ${image_base}:amd64-${TAG}" | \
             podman load
     fi
 
@@ -143,16 +145,72 @@ build_cpu_manifest() {
 }
 
 build_ui() {
-    log_info "Building UI image: ${REGISTRY}/vllm-omni-ui:${TAG}"
+    log_info "Building UI image: ${REGISTRY}/vllm-omni-jepa-ui:${TAG}"
 
+    local image_base="${REGISTRY}/vllm-omni-jepa-ui"
+
+    # Determine local arch tag
+    local local_arch_tag
+    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+        local_arch_tag="arm64-${TAG}"
+    else
+        local_arch_tag="amd64-${TAG}"
+    fi
+
+    # Build local architecture
+    log_info "Building ${image_base}:${local_arch_tag} (local)..."
     cd "$SCRIPT_DIR/ui"
-
     podman build \
         -f Containerfile \
-        -t "${REGISTRY}/vllm-omni-ui:${TAG}" \
+        -t "${image_base}:${local_arch_tag}" \
         .
 
-    log_info "UI image built successfully"
+    # Build remote architecture
+    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+        log_info "Building ${image_base}:amd64-${TAG} on ${REMOTE_AMD64_HOST}..."
+        rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
+            "$SCRIPT_DIR/ui/" "${REMOTE_AMD64_HOST}:~/vllm-jepa-research/ui/"
+
+        ssh "${REMOTE_AMD64_HOST}" "cd ~/vllm-jepa-research/ui && \
+            podman build -f Containerfile -t ${image_base}:amd64-${TAG} ."
+    else
+        log_info "Building ${image_base}:arm64-${TAG} on ${REMOTE_ARM64_HOST}..."
+        rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
+            "$SCRIPT_DIR/ui/" "${REMOTE_ARM64_HOST}:~/vllm-jepa-research/ui/"
+
+        ssh "${REMOTE_ARM64_HOST}" "cd ~/vllm-jepa-research/ui && \
+            sudo podman build -f Containerfile -t ${image_base}:arm64-${TAG} ."
+    fi
+
+    log_info "UI images built on both architectures"
+}
+
+build_ui_manifest() {
+    log_info "Creating multi-arch manifest for UI image..."
+
+    local image_base="${REGISTRY}/vllm-omni-jepa-ui"
+
+    # Push arch-specific images
+    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+        podman push "${image_base}:arm64-${TAG}"
+        ssh "${REMOTE_AMD64_HOST}" "podman push ${image_base}:amd64-${TAG}"
+    else
+        podman push "${image_base}:amd64-${TAG}"
+        ssh "${REMOTE_ARM64_HOST}" "sudo podman push --authfile /run/containers/0/auth.json ${image_base}:arm64-${TAG}"
+    fi
+
+    # Create manifest locally
+    log_info "Creating manifest ${image_base}:${TAG}..."
+    podman manifest rm "${image_base}:${TAG}" 2>/dev/null || true
+    podman manifest create "${image_base}:${TAG}"
+    podman manifest add "${image_base}:${TAG}" "docker://${image_base}:arm64-${TAG}"
+    podman manifest add "${image_base}:${TAG}" "docker://${image_base}:amd64-${TAG}"
+
+    # Push manifest
+    log_info "Pushing manifest..."
+    podman manifest push --all "${image_base}:${TAG}" "docker://${image_base}:${TAG}"
+
+    log_info "Multi-arch UI manifest created: ${image_base}:${TAG}"
 }
 
 test_ui() {
@@ -189,9 +247,17 @@ http {
 }
 NGINX_CONF
 
+    # Determine which image tag to test based on architecture
+    local test_image
+    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
+        test_image="${REGISTRY}/vllm-omni-jepa-ui:arm64-${TAG}"
+    else
+        test_image="${REGISTRY}/vllm-omni-jepa-ui:amd64-${TAG}"
+    fi
+
     podman run -d --name "$container_name" -p "${test_port}:8080" \
         -v "$test_conf:/etc/nginx/nginx.conf:ro" \
-        "${REGISTRY}/vllm-omni-ui:${TAG}"
+        "$test_image"
 
     sleep 3
 
@@ -233,56 +299,97 @@ NGINX_CONF
 build_cuda() {
     log_info "Building CUDA image: ${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
 
-    if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-        log_warn "CUDA image requires x86_64 architecture"
-        log_info "Building on remote host: ${REMOTE_HOST}"
+    # Get version from local git repo for remote build (since .git is excluded)
+    local vllm_omni_version
+    vllm_omni_version=$(cd "$SCRIPT_DIR/vllm-omni" && python3 -c "from setuptools_scm import get_version; print(get_version())" 2>/dev/null || echo "0.20.0.dev0")
+    log_info "vllm-omni version: ${vllm_omni_version}"
 
-        # Get version from local git repo for remote build (since .git is excluded)
-        local vllm_omni_version
-        vllm_omni_version=$(cd "$SCRIPT_DIR/vllm-omni" && python3 -c "from setuptools_scm import get_version; print(get_version())" 2>/dev/null || echo "0.20.0.dev0")
-        log_info "vllm-omni version: ${vllm_omni_version}"
+    local image_base="${REGISTRY}/vllm-omni-jepa-cuda"
 
-        # Sync project to remote host
-        rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
-            --exclude='facebook-vjepa2' --exclude='notes' \
-            "$SCRIPT_DIR/" "${REMOTE_HOST}:~/vllm-jepa-research/"
+    # Build on amd64 host
+    log_info "Building ${image_base}:amd64-${TAG} on ${REMOTE_AMD64_HOST}..."
+    rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
+        --exclude='facebook-vjepa2' --exclude='notes' \
+        "$SCRIPT_DIR/" "${REMOTE_AMD64_HOST}:~/vllm-jepa-research/"
 
-        local remote_log="/tmp/build-cuda-${TAG}.log"
-        log_info "Remote log: ${REMOTE_HOST}:${remote_log}"
-        log_info "Tail with: ssh ${REMOTE_HOST} tail -f ${remote_log}"
+    local remote_log_amd64="/tmp/build-cuda-amd64-${TAG}.log"
+    log_info "AMD64 log: ssh ${REMOTE_AMD64_HOST} tail -f ${remote_log_amd64}"
 
-        # Run build in background with nohup, wait for completion
-        # Pass SETUPTOOLS_SCM_PRETEND_VERSION since .git is excluded from rsync
-        ssh "${REMOTE_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
-            nohup podman build -f docker/Dockerfile.cuda \
-            --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} \
-            -t ${REGISTRY}/vllm-omni-jepa-cuda:${TAG} . \
-            > ${remote_log} 2>&1 &
+    ssh "${REMOTE_AMD64_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
+        nohup podman build -f docker/Dockerfile.cuda \
+        --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} \
+        -t ${image_base}:amd64-${TAG} . \
+        > ${remote_log_amd64} 2>&1 &
 
-            # Wait for build to complete
-            build_pid=\$!
-            echo \"Build started (PID: \$build_pid), waiting...\"
-            wait \$build_pid
-            exit_code=\$?
+        build_pid=\$!
+        echo \"Build started (PID: \$build_pid), waiting...\"
+        wait \$build_pid
+        exit_code=\$?
 
-            if [ \$exit_code -eq 0 ]; then
-                echo 'Build complete'
-            else
-                echo 'Build failed'
-                tail -50 ${remote_log}
-            fi
-            exit \$exit_code"
+        if [ \$exit_code -eq 0 ]; then
+            echo 'AMD64 build complete'
+        else
+            echo 'AMD64 build failed'
+            tail -50 ${remote_log_amd64}
+        fi
+        exit \$exit_code"
 
-        log_info "CUDA image built on ${REMOTE_HOST}"
-    else
-        cd "$SCRIPT_DIR/vllm-omni"
-        podman build \
-            -f docker/Dockerfile.cuda \
-            -t "${REGISTRY}/vllm-omni-jepa-cuda:${TAG}" \
-            .
+    # Build on arm64 host
+    log_info "Building ${image_base}:arm64-${TAG} on ${REMOTE_ARM64_HOST}..."
+    rsync -avz --exclude='.venv' --exclude='.git' --exclude='venv' \
+        --exclude='facebook-vjepa2' --exclude='notes' \
+        "$SCRIPT_DIR/" "${REMOTE_ARM64_HOST}:~/vllm-jepa-research/"
 
-        log_info "CUDA image built successfully"
-    fi
+    local remote_log_arm64="/tmp/build-cuda-arm64-${TAG}.log"
+    log_info "ARM64 log: ssh ${REMOTE_ARM64_HOST} tail -f ${remote_log_arm64}"
+
+    # Note: spark-2 requires sudo for podman with GPU access
+    ssh "${REMOTE_ARM64_HOST}" "cd ~/vllm-jepa-research/vllm-omni && \
+        nohup sudo podman build -f docker/Dockerfile.cuda \
+        --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=${vllm_omni_version} \
+        -t ${image_base}:arm64-${TAG} . \
+        > ${remote_log_arm64} 2>&1 &
+
+        build_pid=\$!
+        echo \"Build started (PID: \$build_pid), waiting...\"
+        wait \$build_pid
+        exit_code=\$?
+
+        if [ \$exit_code -eq 0 ]; then
+            echo 'ARM64 build complete'
+        else
+            echo 'ARM64 build failed'
+            tail -50 ${remote_log_arm64}
+        fi
+        exit \$exit_code"
+
+    log_info "CUDA images built on both architectures"
+}
+
+build_cuda_manifest() {
+    log_info "Creating multi-arch manifest for CUDA image..."
+
+    local image_base="${REGISTRY}/vllm-omni-jepa-cuda"
+
+    # Push arch-specific images from remote hosts
+    log_info "Pushing AMD64 image from ${REMOTE_AMD64_HOST}..."
+    ssh "${REMOTE_AMD64_HOST}" "podman push ${image_base}:amd64-${TAG}"
+
+    log_info "Pushing ARM64 image from ${REMOTE_ARM64_HOST}..."
+    ssh "${REMOTE_ARM64_HOST}" "sudo podman push --authfile /run/containers/0/auth.json ${image_base}:arm64-${TAG}"
+
+    # Create manifest locally
+    log_info "Creating manifest ${image_base}:${TAG}..."
+    podman manifest rm "${image_base}:${TAG}" 2>/dev/null || true
+    podman manifest create "${image_base}:${TAG}"
+    podman manifest add "${image_base}:${TAG}" "docker://${image_base}:arm64-${TAG}"
+    podman manifest add "${image_base}:${TAG}" "docker://${image_base}:amd64-${TAG}"
+
+    # Push manifest
+    log_info "Pushing manifest..."
+    podman manifest push --all "${image_base}:${TAG}" "docker://${image_base}:${TAG}"
+
+    log_info "Multi-arch CUDA manifest created: ${image_base}:${TAG}"
 }
 
 test_cpu() {
@@ -323,9 +430,9 @@ test_cuda() {
     log_info "Testing CUDA image..."
 
     if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-        log_info "Running tests on remote host: ${REMOTE_HOST}"
+        log_info "Running tests on remote host: ${REMOTE_AMD64_HOST}"
 
-        ssh "${REMOTE_HOST}" "
+        ssh "${REMOTE_AMD64_HOST}" "
             # Test vLLM-Omni imports
             echo 'Testing vLLM-Omni imports...'
             podman run --rm ${REGISTRY}/vllm-omni-jepa-cuda:${TAG} \
@@ -361,7 +468,7 @@ if torch.cuda.is_available():
 \"
         "
 
-        log_info "CUDA image tests passed on ${REMOTE_HOST}"
+        log_info "CUDA image tests passed on ${REMOTE_AMD64_HOST}"
     else
         # Test locally with GPU
         podman run --rm --device nvidia.com/gpu=all \
@@ -387,32 +494,19 @@ print(f'GStreamer version: {Gst.version_string()}')
 
 push_images() {
     log_info "Pushing images to ${REGISTRY}..."
+    log_warn "Note: Prefer using *-manifest commands which build+push+manifest in one step"
 
     if [[ -f ~/.docker/config.json ]] || podman login --get-login "${REGISTRY%%/*}" &>/dev/null; then
-        local cpu_base="${REGISTRY}/vllm-omni-jepa-cpu"
+        # Push CPU manifest
+        build_cpu_manifest
 
-        # Push CPU arch-specific images
-        if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-            podman push "${cpu_base}:arm64-${TAG}"
-            ssh "${REMOTE_HOST}" "podman push ${cpu_base}:amd64-${TAG}"
-        else
-            podman push "${cpu_base}:amd64-${TAG}"
-        fi
+        # Push CUDA manifest
+        build_cuda_manifest
 
-        # Push CPU manifest (multi-arch)
-        podman manifest push --all "${cpu_base}:${TAG}" "docker://${cpu_base}:${TAG}"
+        # Push UI manifest
+        build_ui_manifest
 
-        # Push UI image
-        podman push "${REGISTRY}/vllm-omni-ui:${TAG}"
-
-        # Push CUDA image
-        if [[ "$ARCH" == "arm64" ]] || [[ "$ARCH" == "aarch64" ]]; then
-            ssh "${REMOTE_HOST}" "podman push ${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
-        else
-            podman push "${REGISTRY}/vllm-omni-jepa-cuda:${TAG}"
-        fi
-
-        log_info "Images pushed successfully"
+        log_info "All images pushed successfully"
     else
         log_error "Not logged in to registry. Run: podman login ${REGISTRY%%/*}"
         exit 1
@@ -431,14 +525,24 @@ case "${1:-}" in
     cuda)
         build_cuda
         ;;
+    cuda-manifest)
+        build_cuda
+        build_cuda_manifest
+        ;;
     ui)
         build_ui
+        ;;
+    ui-manifest)
+        build_ui
+        build_ui_manifest
         ;;
     all)
         build_cpu
         build_cpu_manifest
         build_cuda
+        build_cuda_manifest
         build_ui
+        build_ui_manifest
         ;;
     test-cpu)
         build_cpu
@@ -469,24 +573,28 @@ case "${1:-}" in
         fi
         ;;
     *)
-        echo "Usage: $0 {cpu|cuda|ui|all|test-cpu|test-cuda|test-ui|test|push}"
+        echo "Usage: $0 {cpu|cpu-manifest|cuda|cuda-manifest|ui|ui-manifest|all|test-*|push}"
         echo ""
         echo "Commands:"
-        echo "  cpu        Build CPU image (local)"
-        echo "  cuda       Build CUDA image (remote on lab-05 if arm64)"
-        echo "  ui         Build web UI nginx image"
-        echo "  all        Build all images (cpu, cuda, ui)"
-        echo "  test-cpu   Build and test CPU image"
-        echo "  test-cuda  Build and test CUDA image"
-        echo "  test-ui    Build and test UI image"
-        echo "  test       Build and test all images"
-        echo "  push       Push images to registry (requires PUSH=true)"
+        echo "  cpu            Build CPU image (local arch)"
+        echo "  cpu-manifest   Build CPU for both archs + create manifest"
+        echo "  cuda           Build CUDA on both archs (amd64: lab-05, arm64: spark-2)"
+        echo "  cuda-manifest  Build CUDA + push + create manifest"
+        echo "  ui             Build UI on both archs"
+        echo "  ui-manifest    Build UI + push + create manifest"
+        echo "  all            Build all images with manifests"
+        echo "  test-cpu       Build and test CPU image"
+        echo "  test-cuda      Build and test CUDA image"
+        echo "  test-ui        Build and test UI image"
+        echo "  test           Build and test all images"
+        echo "  push           Push images to registry (requires PUSH=true)"
         echo ""
         echo "Environment:"
         echo "  REGISTRY=$REGISTRY"
         echo "  TAG=$TAG"
         echo "  PUSH=$PUSH"
-        echo "  REMOTE_HOST=$REMOTE_HOST"
+        echo "  REMOTE_AMD64_HOST=$REMOTE_AMD64_HOST"
+        echo "  REMOTE_ARM64_HOST=$REMOTE_ARM64_HOST"
         exit 1
         ;;
 esac
