@@ -11,16 +11,19 @@ services:
     image: quay.io/fzdarsky/vllm-omni-jepa-cuda:latest
     ports:
       - "8443:8443"
+      - "5004-5010:5004-5010/udp"  # MoQ WebTransport (UDP/QUIC)
     devices:
       - nvidia.com/gpu=all
     volumes:
       - /tmp/storage:/tmp/storage
       - ./certs:/certs:ro,z
+      - hf-cache:/root/.cache/huggingface
     environment:
       - CUDA_VISIBLE_DEVICES=0
       - XDG_RUNTIME_DIR=/tmp
       - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317
       - OTEL_SERVICE_NAME=vllm-omni-jepa
+      - HF_HOME=/root/.cache/huggingface
     networks:
       default:
         aliases:
@@ -29,6 +32,7 @@ services:
       vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2
       --omni --host 0.0.0.0 --port 8443
       --trust-remote-code --enforce-eager --skip-tokenizer-init
+      --gpu-memory-utilization 0.2
       --otlp-traces-endpoint http://otel-collector:4317
       --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt
 
@@ -63,7 +67,10 @@ services:
       - "443:8080"
     volumes:
       - ./certs:/certs:ro,z
-      - ./configs/nginx.conf:/etc/nginx/nginx.conf:ro,z
+      - ./configs/nginx.conf.template:/etc/nginx/nginx.conf.template:ro,z
+      - ./configs/docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro,z
+      - ./ui-static:/opt/app-root/src:ro,z
+    command: ["/usr/local/bin/docker-entrypoint.sh"]
 
   otel-collector:
     profiles: [observability]
@@ -89,7 +96,7 @@ services:
     profiles: [observability]
     image: docker.io/prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "9091:9090"
     volumes:
       - ./configs/prometheus.yaml:/etc/prometheus/prometheus.yml:ro,z
       - prometheus-data:/prometheus
@@ -104,8 +111,13 @@ services:
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./configs/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro,z
+      - ./configs/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro,z
+      - ./configs/grafana/dashboards:/var/lib/grafana/dashboards:ro,z
 
 volumes:
+  hf-cache:
+    name: vllm-omni-hf-cache
   jaeger-data:
     name: vllm-omni-jaeger-data
   prometheus-data:

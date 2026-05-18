@@ -40,8 +40,15 @@ http {
         }
 
         # Proxy API requests to vllm-omni backend (network alias works for both cuda/cpu)
+        # Using a variable forces nginx to re-resolve DNS on each request,
+        # so container restarts (which change IPs) don't cause 502s.
+        # $NAMESERVER is substituted at container start from /etc/resolv.conf.
+        resolver $NAMESERVER valid=10s ipv6=off;
+        set $backend "https://vllm-backend:8443";
+
         location /api/ {
-            proxy_pass https://vllm-backend:8443/;
+            rewrite ^/api/(.*) /$1 break;
+            proxy_pass $backend;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;

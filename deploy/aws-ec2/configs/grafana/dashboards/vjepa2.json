@@ -1,0 +1,952 @@
+{
+  "editable": true,
+  "id": 3883848367124480,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100,
+      "title": "Clip Golden Signals",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "id": 1,
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(vjepa2_clip_processing_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(vjepa2_clip_processing_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(vjepa2_clip_processing_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ],
+      "title": "Clip Latency (p50 / p95 / p99)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "ops"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "id": 2,
+      "targets": [
+        {
+          "expr": "sum(rate(vjepa2_clips_processed_total[1m]))",
+          "legendFormat": "clips/sec",
+          "refId": "A"
+        }
+      ],
+      "title": "Clip Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "RTF = T_video / T_process. Values ≥ 1.0 mean real-time capable. RTF 2.0 = can process 2x real-time.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "axisSoftMax": 1.5,
+            "fillOpacity": 10
+          },
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Real-time threshold"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "text",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    10,
+                    10
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "id": 3,
+      "targets": [
+        {
+          "expr": "(16.0 / 30.0) / (rate(vjepa2_clip_processing_seconds_sum[5m]) / rate(vjepa2_clip_processing_seconds_count[5m]))",
+          "legendFormat": "RTF",
+          "refId": "A"
+        },
+        {
+          "expr": "vector(1)",
+          "legendFormat": "Real-time threshold",
+          "refId": "B"
+        }
+      ],
+      "title": "Real-Time Factor (RTF)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "max": 100,
+          "min": 0,
+          "unit": "percent"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "System Memory"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "max",
+                "value": null
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU/Accelerator Memory"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "max",
+                "value": null
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU % max"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.fillBelowTo",
+                "value": "CPU % min"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 15
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU % min"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU % max"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.fillBelowTo",
+                "value": "GPU % min"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 15
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "GPU % min"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "id": 4,
+      "targets": [
+        {
+          "expr": "100 * (1 - sum(rate(system_cpu_time_seconds_total{state=\"idle\"}[1m])) / sum(rate(system_cpu_time_seconds_total[1m])))",
+          "legendFormat": "CPU %",
+          "refId": "A"
+        },
+        {
+          "expr": "100 * max(1 - rate(system_cpu_time_seconds_total{state=\"idle\"}[1m]) / ignoring(state) sum without(state)(rate(system_cpu_time_seconds_total[1m])))",
+          "legendFormat": "CPU % max",
+          "refId": "A2"
+        },
+        {
+          "expr": "100 * min(1 - rate(system_cpu_time_seconds_total{state=\"idle\"}[1m]) / ignoring(state) sum without(state)(rate(system_cpu_time_seconds_total[1m])))",
+          "legendFormat": "CPU % min",
+          "refId": "A3"
+        },
+        {
+          "expr": "system_memory_usage_bytes{state=\"used\"}",
+          "legendFormat": "System Memory",
+          "refId": "B"
+        },
+        {
+          "expr": "vjepa2_device_memory_bytes{state=\"used\"}",
+          "legendFormat": "GPU/Accelerator Memory",
+          "refId": "C"
+        },
+        {
+          "expr": "avg(DCGM_FI_DEV_GPU_UTIL) or vector(0)",
+          "legendFormat": "GPU %",
+          "refId": "D"
+        },
+        {
+          "expr": "max(DCGM_FI_DEV_GPU_UTIL) or vector(0)",
+          "legendFormat": "GPU % max",
+          "refId": "D2"
+        },
+        {
+          "expr": "min(DCGM_FI_DEV_GPU_UTIL) or vector(0)",
+          "legendFormat": "GPU % min",
+          "refId": "D3"
+        }
+      ],
+      "title": "Utilization",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "id": 200,
+      "title": "Per-Core / Per-GPU Detail",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1
+          },
+          "max": 100,
+          "min": 0,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "id": 201,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "expr": "100 * (1 - rate(system_cpu_time_seconds_total{state=\"idle\"}[1m]) / ignoring(state) sum without(state)(rate(system_cpu_time_seconds_total[1m])))",
+          "legendFormat": "{{cpu}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Per-Core CPU Utilization",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 20,
+            "lineWidth": 2
+          },
+          "max": 100,
+          "min": 0,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "id": 202,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "expr": "DCGM_FI_DEV_GPU_UTIL",
+          "legendFormat": "GPU {{gpu}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Per-GPU Utilization",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "id": 101,
+      "title": "Pipeline Phase Breakdown",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Each phase as a percentage of total clip processing time. Shows where the bottleneck is and how it shifts over time.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "percent"
+            }
+          },
+          "min": 0,
+          "unit": "ms"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 27
+      },
+      "id": 5,
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum without(span_kind, status_code) (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"input_decode\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"input_decode\"}[5m]))",
+          "legendFormat": "input_decode",
+          "refId": "A"
+        },
+        {
+          "expr": "sum without(span_kind, status_code) (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"input_preprocess\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"input_preprocess\"}[5m]))",
+          "legendFormat": "input_preprocess",
+          "refId": "B"
+        },
+        {
+          "expr": "sum without(span_kind, status_code) (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"jepa_encode\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"jepa_encode\"}[5m]))",
+          "legendFormat": "jepa_encode",
+          "refId": "C"
+        },
+        {
+          "expr": "sum without(span_kind, status_code) (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"jepa_predict\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"jepa_predict\"}[5m]))",
+          "legendFormat": "jepa_predict",
+          "refId": "D"
+        },
+        {
+          "expr": "sum without(span_kind, status_code) (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"jepa_pool\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"jepa_pool\"}[5m]))",
+          "legendFormat": "jepa_pool",
+          "refId": "E"
+        },
+        {
+          "expr": "sum without(span_kind, status_code) (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"output_postprocess\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"output_postprocess\"}[5m]))",
+          "legendFormat": "output_postprocess",
+          "refId": "F"
+        }
+      ],
+      "title": "Pipeline Phase — % of Clip Time",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Average wall-clock time per phase in milliseconds. Complements the percentage view.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "scaleDistribution": {
+              "log": 10,
+              "type": "log"
+            }
+          },
+          "min": 0,
+          "unit": "ms"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 27
+      },
+      "id": 14,
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"input_decode\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"input_decode\"}[5m])",
+          "legendFormat": "input_decode",
+          "refId": "A"
+        },
+        {
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"input_preprocess\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"input_preprocess\"}[5m])",
+          "legendFormat": "input_preprocess",
+          "refId": "B"
+        },
+        {
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"jepa_encode\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"jepa_encode\"}[5m])",
+          "legendFormat": "jepa_encode",
+          "refId": "C"
+        },
+        {
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"jepa_predict\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"jepa_predict\"}[5m])",
+          "legendFormat": "jepa_predict",
+          "refId": "D"
+        },
+        {
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"jepa_pool\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"jepa_pool\"}[5m])",
+          "legendFormat": "jepa_pool",
+          "refId": "E"
+        },
+        {
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"output_postprocess\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"output_postprocess\"}[5m])",
+          "legendFormat": "output_postprocess",
+          "refId": "F"
+        }
+      ],
+      "title": "Pipeline Phase — Absolute Duration",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "id": 102,
+      "title": "API Golden Signals",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 36
+      },
+      "id": 6,
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(vjepa2_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(vjepa2_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(vjepa2_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ],
+      "title": "Request Latency (p50 / p95 / p99)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "reqps"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 36
+      },
+      "id": 7,
+      "targets": [
+        {
+          "expr": "sum by (endpoint) (rate(vjepa2_requests_total[1m]))",
+          "legendFormat": "{{endpoint}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Request Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "reqps"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "id": 8,
+      "targets": [
+        {
+          "expr": "sum by (status) (rate(vjepa2_requests_total{status=~\"4..|5..\"}[1m])) or vector(0)",
+          "legendFormat": "{{status}}",
+          "refId": "A"
+        }
+      ],
+      "title": "HTTP Errors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "id": 9,
+      "targets": [
+        {
+          "expr": "vjepa2_active_connections or vector(0)",
+          "legendFormat": "connections",
+          "refId": "A"
+        }
+      ],
+      "title": "Active WebSocket Connections",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "id": 103,
+      "title": "Stats",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 53
+      },
+      "id": 10,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "expr": "vjepa2_clips_processed_total",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Clips Processed",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 53
+      },
+      "id": 11,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "expr": "vjepa2_frames_processed_total",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Frames Decoded",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 3
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "unit": "s"
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 12,
+        "y": 53
+      },
+      "id": 12,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "expr": "rate(vjepa2_clip_processing_seconds_sum[5m]) / rate(vjepa2_clip_processing_seconds_count[5m])",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Clip Duration",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 53
+      },
+      "id": 13,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "expr": "sum(vjepa2_requests_total)",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Requests",
+      "type": "stat"
+    }
+  ],
+  "refresh": "5s",
+  "schemaVersion": 38,
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "V-JEPA2 Inference",
+  "uid": "vjepa2-inference",
+  "version": 4
+}

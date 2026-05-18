@@ -221,7 +221,7 @@ sudo podman-compose --profile cuda --profile observability up -d
 | vLLM-Omni API | 8443 | `https://<public-ip>:8443` |
 | Jaeger | 16686 | `http://<public-ip>:16686` |
 | Grafana | 3000 | `http://<public-ip>:3000` |
-| Prometheus | 9090 | `http://<public-ip>:9090` |
+| Prometheus | 9091 | `http://<public-ip>:9091` |
 
 **Note:** Self-signed certificate - browser will show security warning.
 
