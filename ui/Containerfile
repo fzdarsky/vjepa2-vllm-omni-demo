@@ -1,7 +1,8 @@
 FROM registry.access.redhat.com/ubi9/nginx-124:latest
 
-# Copy nginx config
-COPY nginx.conf "${NGINX_CONF_PATH}"
+# Copy nginx config template and entrypoint
+COPY nginx.conf.template /etc/nginx/nginx.conf.template
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Copy static files
 COPY static/ "${NGINX_APP_ROOT}/src/"
@@ -9,4 +10,4 @@ COPY static/ "${NGINX_APP_ROOT}/src/"
 # Expose port
 EXPOSE 8080
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["docker-entrypoint.sh"]
