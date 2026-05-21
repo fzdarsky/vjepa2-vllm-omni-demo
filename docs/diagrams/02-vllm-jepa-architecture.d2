@@ -368,9 +368,21 @@ stage0_vjepa: "Stage 0: V-JEPA Model" {
     }
   }
 
-  # Classification head (active path for V-JEPA 2)
-  pooler: "Attentive Pooler" { class: vjepa-block }
-  classifier: "Task Head\n(classification)" { class: vjepa-block }
+  # Classification heads (multi-head support)
+  heads: "Swappable Heads" {
+    class: vjepa-container
+    style.stroke-dash: 0
+
+    pooler: "Attentive Pooler" { class: vjepa-block }
+
+    head_a: "Head A\n(SSv2, 174)" { class: vjepa-block }
+    head_b: "Head B\n(EK100, 3806)" { class: vjepa-block }
+    head_c: "Head C\n(Custom)" { class: vjepa-block }
+
+    pooler -> head_a: "default"
+    pooler -> head_b
+    pooler -> head_c
+  }
 
   # Action buffer for future AC support
   action_buffer: "ActionBuffer\n(NTP-synced)" { class: future-block }
@@ -385,8 +397,7 @@ stage0_vjepa: "Stage 0: V-JEPA Model" {
   patchify -> vit_encoder.patch_embed
 
   # Internal flow: active classification path
-  vit_encoder -> pooler: "latents"
-  pooler -> classifier: "pooled"
+  vit_encoder -> heads.pooler: "latents"
 
   # Future: action sync to encoder
   action_buffer -> vit_encoder: "synced\nactions" {
@@ -502,8 +513,8 @@ processor_stage0_connector <-> stage0_vjepa.frame_buffer: "backpressure" {
 # V-JEPA ACTIVE PATH: Stage 0 Classification → Output
 # ============================================================================
 
-# V-JEPA Model to Predictions output (active path)
-stage0_vjepa.classifier -> outputs.predictions_out: "top-k\nlabels" {
+# V-JEPA Model heads to Predictions output (active path, multi-head)
+stage0_vjepa.heads -> outputs.predictions_out: "top-k\nlabels" {
   style.stroke: "#ea580c"
   style.stroke-width: 2
 }
@@ -537,6 +548,31 @@ stage1_vjepa.planning -> outputs.actions_out: "planned\nactions" {
   style.stroke: "#9333ea"
   style.stroke-dash: 5
   style.stroke-width: 2
+}
+
+# ============================================================================
+# ANNOTATIONS
+# ============================================================================
+
+serving_layer: "Serving Layer\n(serving_world.py)" {
+  near: top-left
+  style.font-size: 14
+  style.bold: true
+  style.fill: "#f0fdf4"
+  style.stroke: "#16a34a"
+  style.stroke-dash: 4
+
+  sessions: "Session Manager\nopen / push_chunk / close\n(RFC #3745-compatible)" {
+    style.font-size: 11
+    style.fill: "#dcfce7"
+    style.stroke: "#16a34a"
+  }
+
+  api: "/v1/world/* — SSE predictions\n/v1/world/predict — batched AC (Tier 2)\n/v1/realtime/robot/openpi — WebSocket (Tier 3)" {
+    style.font-size: 11
+    style.fill: "#dcfce7"
+    style.stroke: "#16a34a"
+  }
 }
 
 # ============================================================================

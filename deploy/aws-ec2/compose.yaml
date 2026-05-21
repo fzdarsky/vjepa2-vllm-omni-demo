@@ -6,9 +6,33 @@
 #   podman-compose --profile cpu --profile observability up -d
 
 services:
+  # Init service: extract classification heads from HuggingFace models
+  prepare-heads:
+    profiles: [cuda]
+    image: quay.io/fzdarsky/vllm-omni-jepa-cuda:latest
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+      - heads-data:/heads
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        if [ -f /heads/diving48/head.pt ]; then
+          echo "Head 'diving48' already exists — skipping"
+        else
+          python /app/vllm-omni/scripts/split_vjepa_head.py \
+            facebook/vjepa2-vitl-fpc32-256-diving48 \
+            --output /heads/diving48 --name diving48
+        fi
+        echo "Head preparation complete"
+
   vllm-omni-jepa-cuda:
     profiles: [cuda]
     image: quay.io/fzdarsky/vllm-omni-jepa-cuda:latest
+    depends_on:
+      prepare-heads:
+        condition: service_completed_successfully
     ports:
       - "8443:8443"
       - "5004-5010:5004-5010/udp"  # MoQ WebTransport (UDP/QUIC)
@@ -18,6 +42,7 @@ services:
       - /tmp/storage:/tmp/storage
       - ./certs:/certs:ro,z
       - hf-cache:/root/.cache/huggingface
+      - heads-data:/heads:ro
     environment:
       - CUDA_VISIBLE_DEVICES=0
       - XDG_RUNTIME_DIR=/tmp
@@ -118,6 +143,8 @@ services:
 volumes:
   hf-cache:
     name: vllm-omni-hf-cache
+  heads-data:
+    name: vllm-omni-heads-data
   jaeger-data:
     name: vllm-omni-jaeger-data
   prometheus-data:

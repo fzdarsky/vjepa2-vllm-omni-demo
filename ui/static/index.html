@@ -68,12 +68,22 @@
           <label>top_k: <input type="number" x-model.number="topK" min="1" max="20" :disabled="streaming"></label>
           <label>frames: <input type="number" x-model.number="numFrames" min="4" max="64" :disabled="streaming"></label>
           <label>stride: <input type="number" x-model.number="stride" min="1" max="32" :disabled="streaming"></label>
+          <label x-show="heads.length > 1">head:
+            <select x-model="selectedHead" :disabled="streaming" class="head-select">
+              <template x-for="h in heads" :key="h.name">
+                <option :value="h.name" x-text="h.name + ' (' + h.num_labels + ')'"></option>
+              </template>
+            </select>
+          </label>
         </div>
       </section>
       <section class="results-panel">
         <div class="results-header">
           <div class="panel-label">Results</div>
-          <div class="clip-count" x-text="totalClips > 0 ? results.length + ' out of ' + totalClips + ' clips processed' : results.length + ' clips processed'"></div>
+          <div class="results-meta">
+            <span x-show="heads.length > 1" class="head-badge" x-text="'head: ' + selectedHead"></span>
+            <span class="clip-count" x-text="totalClips > 0 ? results.length + ' out of ' + totalClips + ' clips processed' : results.length + ' clips processed'"></span>
+          </div>
         </div>
         <div class="results-list">
           <template x-for="(r, i) in results" :key="i">

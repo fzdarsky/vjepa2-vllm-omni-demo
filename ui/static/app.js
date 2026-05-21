@@ -28,6 +28,10 @@ function vjepa2App() {
     numFrames: 16,
     stride: 16,
 
+    // Head selection
+    heads: [],
+    selectedHead: '',
+
     // Upload state
     videoUrl: null,
     selectedFile: null,
@@ -51,6 +55,23 @@ function vjepa2App() {
     init() {
       this.checkModelReady();
       this.checkCameraAvailable();
+      this.fetchHeads();
+    },
+
+    /**
+     * Fetch available classification heads from backend
+     */
+    async fetchHeads() {
+      try {
+        const resp = await fetch('/api/v1/world/heads');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        this.heads = data.heads || [];
+        const defaultHead = this.heads.find(h => h.is_default);
+        this.selectedHead = defaultHead ? defaultHead.name : (this.heads[0]?.name || '');
+      } catch {
+        // Older backend without head support — leave heads empty
+      }
     },
 
     /**
@@ -232,7 +253,8 @@ function vjepa2App() {
               num_frames: this.numFrames,
               stride: this.stride,
               top_k: this.topK
-            }
+            },
+            ...(this.selectedHead && { head: this.selectedHead })
           })
         });
 
@@ -295,7 +317,8 @@ function vjepa2App() {
               num_frames: this.numFrames,
               stride: this.stride,
               top_k: this.topK
-            }
+            },
+            ...(this.selectedHead && { head: this.selectedHead })
           })
         });
 
@@ -336,7 +359,8 @@ function vjepa2App() {
               num_frames: this.numFrames,
               stride: this.stride,
               top_k: this.topK
-            }
+            },
+            ...(this.selectedHead && { head: this.selectedHead })
           })
         });
 
