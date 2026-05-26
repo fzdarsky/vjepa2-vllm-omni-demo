@@ -39,7 +39,7 @@ services:
     devices:
       - nvidia.com/gpu=all
     volumes:
-      - /tmp/storage:/tmp/storage
+      - video-storage:/tmp/storage
       - ./certs:/certs:ro,z
       - hf-cache:/root/.cache/huggingface
       - heads-data:/heads:ro
@@ -67,7 +67,7 @@ services:
     ports:
       - "8443:8443"
     volumes:
-      - /tmp/storage:/tmp/storage
+      - video-storage:/tmp/storage
       - ./certs:/certs:ro,z
     environment:
       - VLLM_TARGET_DEVICE=cpu
@@ -149,5 +149,7 @@ volumes:
     name: vllm-omni-jaeger-data
   prometheus-data:
     name: vllm-omni-prometheus-data
+  video-storage:
+    name: vllm-omni-video-storage
   grafana-data:
     name: vllm-omni-grafana-data
