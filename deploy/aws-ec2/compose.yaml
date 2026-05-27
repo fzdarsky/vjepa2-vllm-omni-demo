@@ -35,7 +35,6 @@ services:
         condition: service_completed_successfully
     ports:
       - "8443:8443"
-      - "5004-5010:5004-5010/udp"  # MoQ WebTransport (UDP/QUIC)
     devices:
       - nvidia.com/gpu=all
     volumes:
@@ -49,6 +48,7 @@ services:
       - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317
       - OTEL_SERVICE_NAME=vllm-omni-jepa
       - HF_HOME=/root/.cache/huggingface
+      - MOQ_RELAY_URL=https://moq-relay:4443
     networks:
       default:
         aliases:
@@ -74,6 +74,7 @@ services:
       - XDG_RUNTIME_DIR=/tmp
       - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317
       - OTEL_SERVICE_NAME=vllm-omni-jepa
+      - MOQ_RELAY_URL=https://moq-relay:4443
     networks:
       default:
         aliases:
@@ -96,6 +97,20 @@ services:
       - ./configs/docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro,z
       - ./ui-static:/opt/app-root/src:ro,z
     command: ["/usr/local/bin/docker-entrypoint.sh"]
+
+  moq-relay:
+    profiles: [cuda, cpu]
+    image: docker.io/moqdev/moq-relay:latest
+    ports:
+      - "4443:4443/udp"
+      - "4443:4443/tcp"
+    volumes:
+      - ./configs/moq-relay.toml:/etc/moq/relay.toml:ro,z
+    command: ["/etc/moq/relay.toml"]
+    networks:
+      default:
+        aliases:
+          - moq-relay
 
   otel-collector:
     profiles: [observability]

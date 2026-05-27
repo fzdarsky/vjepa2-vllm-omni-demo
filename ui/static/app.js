@@ -45,6 +45,11 @@ function vjepa2App() {
     cameraAvailable: false,
     cameraError: '',
 
+    // MoQ state
+    moqPublishing: false,
+    moqRelayUrl: '',
+    moqBroadcastPath: '',
+
     // Recording timer
     recordingSeconds: 0,
     _recordingTimer: null,
@@ -277,7 +282,11 @@ function vjepa2App() {
     },
 
     /**
-     * Start camera capture
+     * Start camera capture via MoQ (Media over QUIC)
+     *
+     * Creates a world session, then activates the <moq-publish> web component
+     * to stream camera video to the MoQ relay. The server subscribes to the
+     * same broadcast path via GStreamer moqsrc for real-time inference.
      */
     async startCamera() {
       if (!window.isSecureContext) {
@@ -285,28 +294,10 @@ function vjepa2App() {
         return;
       }
 
-      try {
-        this.cameraStream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 640, height: 480 },
-          audio: false,
-        });
-      } catch (err) {
-        this.cameraError = err.name === 'NotAllowedError'
-          ? 'Camera permission denied'
-          : 'Camera error: ' + err.message;
-        return;
-      }
-
-      this.$nextTick(() => {
-        const video = this.$refs.cameraPreview;
-        if (video) video.srcObject = this.cameraStream;
-      });
-
       this.streaming = true;
       this.recordingSeconds = 0;
       this._startRecordingTimer();
 
-      // Create MOQ session
       try {
         const sessionResp = await fetch('/api/v1/world/session', {
           method: 'POST',
@@ -329,11 +320,21 @@ function vjepa2App() {
         const sessionData = await sessionResp.json();
         this.sessionId = sessionData.session_id;
 
+        // Configure MoQ publisher — relay URL uses same host as page, port 4443
+        this.moqRelayUrl = sessionData.moq_relay_url
+          || `https://${location.hostname}:4443`;
+        this.moqBroadcastPath = sessionData.moq_broadcast_path
+          || `${this.sessionId}.hang`;
+
+        // Activate the <moq-publish> web component
+        this.moqPublishing = true;
+
         this.startPredictionStream();
 
       } catch (error) {
         console.error('Camera session error:', error);
         this.streaming = false;
+        this.moqPublishing = false;
         this._stopRecordingTimer();
         this.stopCamera();
       }
@@ -450,9 +451,13 @@ function vjepa2App() {
     },
 
     /**
-     * Stop camera stream
+     * Stop camera stream and MoQ publisher
      */
     stopCamera() {
+      this.moqPublishing = false;
+      this.moqRelayUrl = '';
+      this.moqBroadcastPath = '';
+
       if (this.cameraStream) {
         this.cameraStream.getTracks().forEach(t => t.stop());
         this.cameraStream = null;
