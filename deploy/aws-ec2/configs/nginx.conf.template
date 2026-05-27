@@ -64,6 +64,17 @@ http {
             proxy_read_timeout 86400s;
         }
 
+        # Proxy MoQ relay certificate fingerprint so the browser can fetch it
+        # over the same HTTPS origin (avoids mixed-content blocking of http://)
+        set $moq_relay "http://moq-relay:4443";
+
+        location = /moq/certificate.sha256 {
+            proxy_pass $moq_relay/certificate.sha256;
+            proxy_set_header Host moq-relay;
+            add_header Access-Control-Allow-Origin *;
+            add_header Content-Type text/plain;
+        }
+
         # CORS headers for API
         add_header Access-Control-Allow-Origin *;
         add_header Access-Control-Allow-Methods "GET, POST, DELETE, OPTIONS";

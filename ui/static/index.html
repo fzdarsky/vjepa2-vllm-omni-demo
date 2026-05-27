@@ -45,17 +45,10 @@
         </template>
         <template x-if="tab === 'camera'">
           <div>
-            <template x-if="!cameraError && moqPublishing">
-              <moq-publish x-ref="moqPublish"
-                :url="moqRelayUrl"
-                :path="moqBroadcastPath"
-                video source="camera">
-                <video autoplay muted playsinline class="preview"></video>
-              </moq-publish>
-            </template>
-            <template x-if="!cameraError && !moqPublishing">
-              <video x-ref="cameraPreview" autoplay muted playsinline class="preview" x-show="cameraAvailable"></video>
-            </template>
+            <div x-ref="cameraContainer" style="position: relative;">
+              <video x-ref="cameraPreview" autoplay muted playsinline class="preview"
+                x-show="cameraAvailable"></video>
+            </div>
             <div x-show="cameraError" class="preview placeholder" style="color: #f44; text-align: center;">
               <div style="font-size: 24px; margin-bottom: 8px;">&#128247;</div>
               <div x-text="cameraError" style="margin-bottom: 4px;"></div>

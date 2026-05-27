@@ -320,15 +320,52 @@ function vjepa2App() {
         const sessionData = await sessionResp.json();
         this.sessionId = sessionData.session_id;
 
-        // Configure MoQ publisher — relay URL uses same host as page, port 4443
-        this.moqRelayUrl = sessionData.moq_relay_url
-          || `https://${location.hostname}:4443`;
+        // Fetch MoQ relay certificate fingerprint for WebTransport
+        // (proxied through nginx to avoid mixed-content blocking)
+        const fpResp = await fetch('/moq/certificate.sha256');
+        const fpHex = (await fpResp.text()).trim();
+        const fpBytes = new Uint8Array(fpHex.match(/.{2}/g).map(b => parseInt(b, 16)));
+
+        // Always use browser's hostname — the server returns an internal
+        // container hostname (moq-relay) that the browser can't resolve
+        const relayUrl = `https://${location.hostname}:4443`;
         this.moqBroadcastPath = sessionData.moq_broadcast_path
           || `${this.sessionId}.hang`;
 
-        // Activate the <moq-publish> web component
-        this.moqPublishing = true;
+        console.log('[MoQ] relay:', relayUrl, 'broadcast:', this.moqBroadcastPath);
 
+        // Create <moq-publish> programmatically so we can inject the
+        // certificate fingerprint before the connection starts
+        const pub = document.createElement('moq-publish');
+        console.log('[MoQ] moq-publish element:', pub.constructor.name, 'connection:', pub.connection);
+        pub.setAttribute('video', '');
+        pub.setAttribute('source', 'camera');
+        pub.setAttribute('name', this.moqBroadcastPath);
+        pub.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%';
+        const video = document.createElement('video');
+        video.autoplay = true;
+        video.muted = true;
+        video.playsInline = true;
+        video.className = 'preview';
+        pub.appendChild(video);
+
+        // Set fingerprint BEFORE adding to DOM (connectedCallback triggers connect)
+        if (pub.connection) {
+          pub.connection.webtransport = {
+            serverCertificateHashes: [{ algorithm: 'sha-256', value: fpBytes.buffer }]
+          };
+          pub.connection.url.set(new URL(relayUrl));
+          console.log('[MoQ] fingerprint and URL injected into moq-publish');
+        } else {
+          console.error('[MoQ] pub.connection is undefined — element not upgraded?');
+        }
+
+        // Insert into DOM (after the existing preview video, which is hidden via x-show)
+        const container = this.$refs.cameraContainer;
+        container.appendChild(pub);
+        this._moqPublishEl = pub;
+
+        this.moqPublishing = true;
         this.startPredictionStream();
 
       } catch (error) {
@@ -455,8 +492,13 @@ function vjepa2App() {
      */
     stopCamera() {
       this.moqPublishing = false;
-      this.moqRelayUrl = '';
       this.moqBroadcastPath = '';
+
+      if (this._moqPublishEl) {
+        this._moqPublishEl.connection.close();
+        this._moqPublishEl.remove();
+        this._moqPublishEl = null;
+      }
 
       if (this.cameraStream) {
         this.cameraStream.getTracks().forEach(t => t.stop());
