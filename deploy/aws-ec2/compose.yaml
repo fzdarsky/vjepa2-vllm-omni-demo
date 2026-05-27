@@ -100,7 +100,7 @@ services:
 
   moq-relay:
     profiles: [cuda, cpu]
-    image: docker.io/moqdev/moq-relay:latest
+    image: quay.io/fzdarsky/moq-relay:latest
     ports:
       - "4443:4443/udp"
       - "4443:4443/tcp"

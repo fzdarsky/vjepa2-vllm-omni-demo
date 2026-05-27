@@ -1,0 +1,28 @@
+# Custom moq-relay build without jemalloc profiling
+#
+# The upstream moqdev/moq-relay image enables the `jemalloc` Cargo feature,
+# which crashes on arm64 kernels that don't support prof.active mallctl.
+# This build uses default features only (iroh, quinn, websocket — no jemalloc).
+#
+# Build: podman build -f Dockerfile.moq-relay -t moq-relay:latest .
+
+FROM registry.fedoraproject.org/fedora:43 AS builder
+
+RUN dnf install -y rust cargo cmake clang-devel protobuf-compiler git && \
+    dnf clean all
+
+WORKDIR /build
+
+RUN git clone --depth 1 https://github.com/moq-dev/moq.git .
+
+RUN cargo build --release -p moq-relay
+
+FROM registry.fedoraproject.org/fedora-minimal:43
+
+RUN microdnf install -y ca-certificates && microdnf clean all
+
+COPY --from=builder /build/target/release/moq-relay /usr/local/bin/moq-relay
+
+EXPOSE 443/udp 443/tcp
+
+ENTRYPOINT ["moq-relay"]
