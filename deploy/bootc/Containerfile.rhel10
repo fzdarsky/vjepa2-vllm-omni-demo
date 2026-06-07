@@ -60,6 +60,15 @@ RUN echo -e "system_info:\n  default_user:\n    name: ec2-user" > /etc/cloud/clo
 # Install podman-compose
 RUN pip3 install podman-compose
 
+# Harden sshd for automated agents: protect against resource starvation
+# during heavy container pulls on 4-vCPU instances
+COPY sshd-coding-agent.conf /etc/ssh/sshd_config.d/99-coding-agent.conf
+RUN mkdir -p /etc/systemd/system/sshd.service.d
+COPY sshd-override.conf /etc/systemd/system/sshd.service.d/override.conf
+
+# Disable firewalld — EC2 security groups handle firewalling
+RUN systemctl disable firewalld 2>/dev/null || true
+
 # Create systemd service to generate CDI spec on boot
 COPY nvidia-cdi-generate.service /etc/systemd/system/
 RUN systemctl enable nvidia-cdi-generate.service

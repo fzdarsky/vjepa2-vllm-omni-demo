@@ -160,8 +160,21 @@ generate_user_data() {
     # User-data runs as root - use rootful podman for GPU access
     cat <<USERDATA
 #!/bin/bash
-set -euxo pipefail
+set -uxo pipefail
 exec > >(tee -a /var/log/vllm-omni-jepa-deploy.log) 2>&1
+
+# Retry wrapper: retry a command up to 3 times with 10s backoff
+retry() {
+    local n=0 max=3
+    until [ \$n -ge \$max ]; do
+        "\$@" && return 0
+        n=\$((n+1))
+        echo "RETRY \$n/\$max: \$*"
+        sleep 10
+    done
+    echo "FAILED after \$max retries: \$*"
+    return 1
+}
 
 echo "=== vLLM-Omni JEPA Deployment ==="
 echo "Acceleration: ${accel}"
@@ -196,14 +209,40 @@ USERDATA
 
     cat <<USERDATA
 
-# Pull container images
+# Harden sshd against resource starvation during heavy container pulls
+mkdir -p /etc/ssh/sshd_config.d/
+cat > /etc/ssh/sshd_config.d/99-coding-agent.conf <<'SSHEOF'
+MaxStartups 100:30:200
+MaxSessions 100
+ClientAliveInterval 30
+ClientAliveCountMax 3
+PerSourceMaxStartups 15
+SSHEOF
+
+mkdir -p /etc/systemd/system/sshd.service.d/
+cat > /etc/systemd/system/sshd.service.d/override.conf <<'SSHEOF'
+[Service]
+OOMScoreAdjust=-500
+CPUWeight=200
+IOWeight=200
+TasksMax=150
+MemoryMax=512M
+LimitNOFILE=65535
+SSHEOF
+
+systemctl stop firewalld 2>/dev/null || true
+systemctl disable firewalld 2>/dev/null || true
+systemctl daemon-reload
+systemctl restart sshd
+
+# Pull container images (pin to cores 0-2, keep core 3 for sshd/system)
 # Note: otel-collector skipped - Jaeger has built-in OTLP receiver
 echo "Pulling container images..."
-podman pull ${server_image}
-podman pull docker.io/prom/prometheus:latest
-podman pull docker.io/jaegertracing/all-in-one:latest
-podman pull docker.io/grafana/grafana:latest
-podman pull ${REGISTRY}/vllm-omni-jepa-ui:latest
+retry taskset -c 0,1,2 podman pull ${server_image}
+retry taskset -c 0,1,2 podman pull docker.io/prom/prometheus:latest
+retry taskset -c 0,1,2 podman pull docker.io/jaegertracing/all-in-one:latest
+retry taskset -c 0,1,2 podman pull docker.io/grafana/grafana:latest
+retry taskset -c 0,1,2 podman pull ${REGISTRY}/vllm-omni-jepa-ui:latest
 
 # Create OTel collector config
 cat > \$APP_DIR/configs/otel-collector.yaml <<'OTELCONFIG'
