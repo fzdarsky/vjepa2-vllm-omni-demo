@@ -13,9 +13,9 @@ AWS_AZ="${AWS_AZ:-}"  # Empty = let AWS choose, or specify e.g. "eu-central-1a"
 # Function to get AMI for region (avoids bash associative array portability issues)
 get_default_ami() {
     case "$1" in
-        us-east-2)     echo "ami-0da7fe69fa0ca9400" ;;  # built 2026-05-07 (with rsync)
-        eu-central-1)  echo "ami-0ec2a957ebb377359" ;;  # copied 2026-05-08
-        eu-west-1)     echo "ami-0929741f451904ed8" ;;  # copied 2026-05-08
+        us-east-2)     echo "ami-0d8baa6402e6ad095" ;;  # built 2026-06-07 (sshd hardening, podman-compose, rsync)
+        eu-central-1)  echo "ami-08f8a3356f7b9ff20" ;;  # copied 2026-06-07
+        eu-west-1)     echo "ami-0b352dc05b510010f" ;;  # copied 2026-06-07
         *)             echo "" ;;
     esac
 }
