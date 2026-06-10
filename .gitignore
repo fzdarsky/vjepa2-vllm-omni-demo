@@ -1,14 +1,10 @@
 # Child repositories (managed independently)
-vllm/
 vllm-omni/
 vjepa2-demo/
-facebook-vjepa2/
 
-# Research symlink (points to external repo)
-research
-
-# Working notes (not committed)
+# Working notes and design docs (not committed)
 notes/
+docs/superpowers/
 
 # Python
 __pycache__/

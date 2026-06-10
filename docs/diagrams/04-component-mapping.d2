@@ -60,11 +60,9 @@ omni: "vLLM-Omni\n(Target Architecture)" {
   multimodal: "multi_modal_data\n{pixel_values: tensor}" { class: omni-block-wide }
 
   model_label: "Model Execution" { class: section-label }
-  stage0: "Stage 0\nEncoder" { class: omni-block-wide }
-  vllm_model0: "VllmModel.forward()\nViT-L + Flash Attention" { class: vjepa-block-wide }
-  connector: "SharedMemoryConnector\nput() / get()" { class: omni-connector-wide }
-  stage1: "Stage 1\nPredictor" { class: omni-block-wide }
-  vllm_model1: "VllmModel.forward()\nPredictor + Pool + Classify" { class: vjepa-block-wide }
+  engine: "FeedForwardEngine\n(single-pass)" { class: omni-block-wide }
+  vllm_model0: "VJepa2Encoder.forward()\nViT-L + Flash Attention" { class: vjepa-block-wide }
+  vllm_model1: "VJepa2Predictor.forward()\nPredictor + Pool + Classify" { class: vjepa-block-wide }
 
   pipeline_label: "Pipeline Orchestration" { class: section-label }
   orchestrator: "Orchestrator\n_orchestration_loop()" { class: omni-block-wide }
@@ -111,7 +109,7 @@ demo.processor -> omni.io_pre: "merged into" {
   }
 }
 
-demo.vjepa_model -> omni.stage0: "split into stages" {
+demo.vjepa_model -> omni.engine: "single-pass engine" {
   style: {
     stroke: "#6b7280"
     stroke-width: 2
@@ -161,9 +159,9 @@ transformations: "Key Transformations" {
   near: bottom-center
   class: container
 
-  t1: "Single model ->\nMulti-stage pipeline" { class: modality; shape: rectangle; width: 200; height: 50 }
+  t1: "Single model ->\nFeedForwardEngine" { class: modality; shape: rectangle; width: 200; height: 50 }
   t2: "Custom preprocessing ->\nIOProcessor pattern" { class: modality; shape: rectangle; width: 200; height: 50 }
-  t3: "In-process tensors ->\nSharedMemoryConnector" { class: modality; shape: rectangle; width: 200; height: 50 }
+  t3: "Custom event loop ->\nvLLM-Omni orchestration" { class: modality; shape: rectangle; width: 200; height: 50 }
   t4: "Eager attention ->\nFlash Attention 3/4" { class: modality; shape: rectangle; width: 200; height: 50 }
   t5: "Custom server ->\nvLLM production infra" { class: modality; shape: rectangle; width: 200; height: 50 }
 }

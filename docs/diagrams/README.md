@@ -37,10 +37,12 @@ done
 | File | Purpose |
 |------|---------|
 | `_base.d2` | Shared styles (import with `...@_base.d2`) |
-| `01-data-flow` | Frame → patches → latents → predictions with tensor shapes |
-| `02-timing-diagram` | Stride=8 overlap strategy with async_chunk |
-| `03-component-mapping` | vjepa2-demo → vLLM-Omni component mapping |
-| `04-interface-boundaries` | IOProcessor vs Stage Graph responsibilities |
+| `00-nomenclature` | Color/shape conventions and visual language |
+| `01-vllm-architecture` | Base vLLM + vLLM-Omni architecture |
+| `02-vllm-jepa-architecture` | Full architecture with V-JEPA extensions |
+| `03-timing-diagram` | Stride=8 overlap strategy with async_chunk |
+| `04-component-mapping` | vjepa2-demo → vLLM-Omni component mapping |
+| `05-interface-boundaries` | IOProcessor vs Stage Graph responsibilities |
 
 ## Incremental Layering
 

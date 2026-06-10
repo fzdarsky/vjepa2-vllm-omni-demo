@@ -12,22 +12,23 @@ Deploy the vLLM-Omni JEPA inference server to AWS EC2 with full observability st
 ## Quick Start
 
 ```bash
-cd deploy/aws-ec2
+cd deploy
 
 # GPU deployment (default: g6.xlarge with L4 GPU)
-./deploy.sh launch
+./aws-ec2/ec2.sh launch
 
-# Wait for cloud-init to complete, then deploy with compose
-./deploy.sh compose
+# Deploy services with compose
+./demo.sh setup
 
 # Check status
-./deploy.sh status
+./aws-ec2/ec2.sh status
+./demo.sh status
 
 # SSH into instance
-./deploy.sh ssh
+./aws-ec2/ec2.sh ssh
 
 # Tear down
-./deploy.sh destroy
+./aws-ec2/ec2.sh destroy
 ```
 
 ## Commands

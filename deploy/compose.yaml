@@ -1,9 +1,10 @@
-# vLLM-Omni JEPA AWS EC2 Deployment
-# Aligned with vjepa2-demo observability stack patterns
+# vLLM-Omni JEPA Deployment
 #
 # Usage:
 #   podman-compose --profile cuda --profile observability up -d
-#   podman-compose --profile cpu --profile observability up -d
+#
+# Model selection (default: ViT-L):
+#   MODEL=facebook/vjepa2-vitg-fpc16-256-ssv2 podman-compose --profile cuda --profile observability up -d
 
 services:
   # Init service: extract classification heads from HuggingFace models
@@ -54,40 +55,15 @@ services:
         aliases:
           - vllm-backend
     command: >
-      vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2
+      vllm serve ${MODEL:-facebook/vjepa2-vitl-fpc16-256-ssv2}
       --omni --host 0.0.0.0 --port 8443
       --trust-remote-code --enforce-eager --skip-tokenizer-init
       --gpu-memory-utilization 0.2
       --otlp-traces-endpoint http://otel-collector:4317
       --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt
 
-  vllm-omni-jepa-cpu:
-    profiles: [cpu]
-    image: quay.io/fzdarsky/vllm-omni-jepa-cpu:latest
-    ports:
-      - "8443:8443"
-    volumes:
-      - video-storage:/tmp/storage
-      - ./certs:/certs:ro,z
-    environment:
-      - VLLM_TARGET_DEVICE=cpu
-      - XDG_RUNTIME_DIR=/tmp
-      - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317
-      - OTEL_SERVICE_NAME=vllm-omni-jepa
-      - MOQ_RELAY_URL=https://moq-relay:4443
-    networks:
-      default:
-        aliases:
-          - vllm-backend
-    command: >
-      vllm serve facebook/vjepa2-vitl-fpc16-256-ssv2
-      --omni --host 0.0.0.0 --port 8443
-      --trust-remote-code --enforce-eager --skip-tokenizer-init
-      --otlp-traces-endpoint http://otel-collector:4317
-      --ssl-keyfile /certs/server.key --ssl-certfile /certs/server.crt
-
   ui:
-    profiles: [cuda, cpu]
+    profiles: [cuda]
     image: quay.io/fzdarsky/vllm-omni-jepa-ui:latest
     ports:
       - "443:8080"
@@ -99,7 +75,7 @@ services:
     command: ["/usr/local/bin/docker-entrypoint.sh"]
 
   moq-relay:
-    profiles: [cuda, cpu]
+    profiles: [cuda]
     image: quay.io/fzdarsky/moq-relay:latest
     ports:
       - "4443:4443/udp"
