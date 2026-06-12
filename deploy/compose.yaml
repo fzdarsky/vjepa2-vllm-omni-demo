@@ -38,6 +38,8 @@ services:
       - "8443:8443"
     devices:
       - nvidia.com/gpu=all
+    security_opt:
+      - label=disable
     volumes:
       - video-storage:/tmp/storage
       - ./certs:/certs:ro,z
@@ -66,7 +68,7 @@ services:
     profiles: [cuda]
     image: quay.io/fzdarsky/vllm-omni-jepa-ui:latest
     ports:
-      - "443:8080"
+      - "443:8443"
     volumes:
       - ./certs:/certs:ro,z
       - ./configs/nginx.conf.template:/etc/nginx/nginx.conf.template:ro,z
@@ -88,9 +90,19 @@ services:
         aliases:
           - moq-relay
 
+  dcgm-exporter:
+    profiles: [gpu-metrics]
+    image: nvidia/dcgm-exporter:latest
+    devices:
+      - nvidia.com/gpu=all
+    security_opt:
+      - label=disable
+    ports:
+      - "9400:9400"
+
   otel-collector:
     profiles: [observability]
-    image: otel/opentelemetry-collector-contrib:latest
+    image: docker.io/otel/opentelemetry-collector-contrib:latest
     ports:
       - "4317:4317"
       - "8889:8889"
@@ -119,7 +131,7 @@ services:
 
   grafana:
     profiles: [observability]
-    image: grafana/grafana:latest
+    image: docker.io/grafana/grafana:latest
     ports:
       - "3000:3000"
     environment:

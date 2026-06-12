@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>V-JEPA2 Action Recognition</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <script type="module">
+    import "https://cdn.jsdelivr.net/npm/@moq/publish@0.2/element.js/+esm";
+  </script>
+</head>
+<body>
+  <div x-data="vjepa2App()" x-init="init()" class="app">
+    <header class="topbar">
+      <h1>V-JEPA2 Action Recognition</h1>
+      <div class="status">
+        <span class="status-dot" :class="modelReady ? 'ready' : 'loading'"></span>
+        <span x-text="modelReady ? 'Model ready (' + modelName + ' · ' + modelDevice.toUpperCase() + ')' : 'Loading model' + (modelName ? ' (' + modelName + ')' : '') + '...'"></span>
+      </div>
+    </header>
+    <nav class="tabs">
+      <button :class="{ active: tab === 'upload' }" @click="tab = 'upload'">Upload Video</button>
+      <button :class="{ active: tab === 'camera' }" @click="tab = 'camera'">Record Camera</button>
+      <button :class="{ active: tab === 'rtsp' }" @click="tab = 'rtsp'">RTSP Stream</button>
+    </nav>
+    <main class="panels">
+      <section class="input-panel">
+        <div class="panel-label-row">
+          <div class="panel-label">Input</div>
+          <div x-show="recordingSeconds > 0" class="panel-label" x-text="formatDuration(recordingSeconds)"></div>
+        </div>
+        <template x-if="tab === 'upload'">
+          <div>
+            <div class="dropzone" @dragover.prevent="dragover = true" @dragleave="dragover = false" @drop.prevent="handleDrop($event)" :class="{ 'dragover': dragover }">
+              <input type="file" accept="video/*" @change="handleFileSelect($event)" style="display:none" x-ref="fileInput">
+              <div @click="$refs.fileInput.click()" style="cursor:pointer; text-align:center; padding: 32px;">
+                <div style="font-size: 32px;">&#128193;</div>
+                <div>Drop video file here</div>
+                <div class="hint">or click to browse</div>
+              </div>
+            </div>
+            <video x-show="videoUrl" :src="videoUrl" controls class="preview"></video>
+          </div>
+        </template>
+        <template x-if="tab === 'camera'">
+          <div>
+            <div x-ref="cameraContainer" style="position: relative;">
+              <video x-ref="cameraPreview" autoplay muted playsinline class="preview"
+                x-show="cameraAvailable"></video>
+            </div>
+            <div x-show="cameraError" class="preview placeholder" style="color: #f44; text-align: center;">
+              <div style="font-size: 24px; margin-bottom: 8px;">&#128247;</div>
+              <div x-text="cameraError" style="margin-bottom: 4px;"></div>
+              <div class="hint" x-show="cameraError === 'Camera requires HTTPS'">Use localhost or deploy with TLS</div>
+            </div>
+          </div>
+        </template>
+        <template x-if="tab === 'rtsp'">
+          <div>
+            <input type="text" x-model="rtspUrl" placeholder="rtsp://192.168.1.1:7447/stream" class="rtsp-input">
+            <div class="preview placeholder">RTSP camera preview</div>
+          </div>
+        </template>
+        <div class="controls">
+          <button class="btn primary" @click="start()" :disabled="streaming || (tab === 'upload' && !selectedFile) || (tab === 'rtsp' && !rtspUrl) || (tab === 'camera' && (!cameraAvailable || !!cameraError))">
+            <span x-text="tab === 'rtsp' ? 'Connect' : 'Start'"></span>
+          </button>
+          <button class="btn" @click="stop()" :disabled="!streaming">
+            <span x-text="tab === 'rtsp' ? 'Disconnect' : 'Stop'"></span>
+          </button>
+        </div>
+        <div class="config">
+          <label>top_k: <input type="number" x-model.number="topK" min="1" max="20" :disabled="streaming"></label>
+          <label>frames: <input type="number" x-model.number="numFrames" min="4" max="64" :disabled="streaming"></label>
+          <label>stride: <input type="number" x-model.number="stride" min="1" max="32" :disabled="streaming"></label>
+          <label x-show="heads.length > 1">head:
+            <select x-model="selectedHead" :disabled="streaming" class="head-select">
+              <template x-for="h in heads" :key="h.name">
+                <option :value="h.name" x-text="h.name + ' (' + h.num_labels + ')'"></option>
+              </template>
+            </select>
+          </label>
+        </div>
+      </section>
+      <section class="results-panel">
+        <div class="results-header">
+          <div class="panel-label">Results</div>
+          <div class="results-meta">
+            <span x-show="heads.length > 1" class="head-badge" x-text="'head: ' + selectedHead"></span>
+            <span class="clip-count" x-text="totalClips > 0 ? results.length + ' out of ' + totalClips + ' clips processed' : results.length + ' clips processed'"></span>
+          </div>
+        </div>
+        <div class="results-list">
+          <template x-for="(r, i) in results" :key="i">
+            <div class="result-item">
+              <template x-if="r.thumbnail">
+                <img :src="'data:image/jpeg;base64,' + r.thumbnail" class="thumbnail" alt="clip thumbnail">
+              </template>
+              <template x-if="!r.thumbnail">
+                <div class="placeholder-thumb">&#127909;</div>
+              </template>
+              <div class="result-content">
+                <div class="result-time">
+                  <span x-text="formatTime(r.timestamp_ms || 0)"></span> &mdash;
+                  <span x-text="formatTime((r.timestamp_ms || 0) + (numFrames / 30 * 1000))"></span>
+                  <span class="frame-range" x-text="r.frame_range ? 'frames ' + r.frame_range[0] + '–' + r.frame_range[1] : ''"></span>
+                </div>
+                <template x-for="(p, j) in (r.predictions || r.labels || []).slice(0, topK)" :key="j">
+                  <div class="prediction" :class="{ top: j === 0 }">
+                    <span x-text="p.label"></span>
+                    <span x-text="(p.score || p.probability || 0).toFixed(3)"></span>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+          <div x-show="streaming" class="result-item processing">
+            <div class="placeholder-thumb">&#9203;</div>
+            <div class="result-content">
+              <span class="processing-text">Processing clip <span x-text="results.length + 1"></span>...</span>
+            </div>
+          </div>
+        </div>
+        <div class="download-section">
+          <div x-show="!sessionId || streaming || results.length === 0" class="btn download disabled">&#11015; Download Annotated Video (available after session)</div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

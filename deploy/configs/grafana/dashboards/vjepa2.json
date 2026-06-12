@@ -34,17 +34,17 @@
       "id": 1,
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum(rate(vjepa2_clip_processing_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.5, sum(rate(traces_span_metrics_duration_milliseconds_bucket{span_name=\"clip_inference\"}[5m])) by (le)) / 1000",
           "legendFormat": "p50",
           "refId": "A"
         },
         {
-          "expr": "histogram_quantile(0.95, sum(rate(vjepa2_clip_processing_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(traces_span_metrics_duration_milliseconds_bucket{span_name=\"clip_inference\"}[5m])) by (le)) / 1000",
           "legendFormat": "p95",
           "refId": "B"
         },
         {
-          "expr": "histogram_quantile(0.99, sum(rate(vjepa2_clip_processing_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.99, sum(rate(traces_span_metrics_duration_milliseconds_bucket{span_name=\"clip_inference\"}[5m])) by (le)) / 1000",
           "legendFormat": "p99",
           "refId": "C"
         }
@@ -72,7 +72,7 @@
       "id": 2,
       "targets": [
         {
-          "expr": "sum(rate(vjepa2_clips_processed_total[1m]))",
+          "expr": "sum(rate(traces_span_metrics_calls_total{span_name=\"clip_inference\"}[1m]))",
           "legendFormat": "clips/sec",
           "refId": "A"
         }
@@ -160,7 +160,7 @@
       "id": 3,
       "targets": [
         {
-          "expr": "(16.0 / 30.0) / (rate(vjepa2_clip_processing_seconds_sum[5m]) / rate(vjepa2_clip_processing_seconds_count[5m]))",
+          "expr": "(16.0 / 30.0) / (rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"clip_inference\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"clip_inference\"}[5m]) / 1000)",
           "legendFormat": "RTF",
           "refId": "A"
         },
@@ -189,26 +189,6 @@
             "matcher": {
               "id": "byName",
               "options": "System Memory"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "bytes"
-              },
-              {
-                "id": "max",
-                "value": null
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "GPU/Accelerator Memory"
             },
             "properties": [
               {
@@ -380,11 +360,6 @@
           "expr": "system_memory_usage_bytes{state=\"used\"}",
           "legendFormat": "System Memory",
           "refId": "B"
-        },
-        {
-          "expr": "vjepa2_device_memory_bytes{state=\"used\"}",
-          "legendFormat": "GPU/Accelerator Memory",
-          "refId": "C"
         },
         {
           "expr": "avg(DCGM_FI_DEV_GPU_UTIL) or vector(0)",
@@ -683,22 +658,22 @@
       "id": 6,
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum(rate(vjepa2_request_duration_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.5, sum(rate(vllm:omni_e2e_request_latency_s_bucket[5m])) by (le))",
           "legendFormat": "p50",
           "refId": "A"
         },
         {
-          "expr": "histogram_quantile(0.95, sum(rate(vjepa2_request_duration_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(vllm:omni_e2e_request_latency_s_bucket[5m])) by (le))",
           "legendFormat": "p95",
           "refId": "B"
         },
         {
-          "expr": "histogram_quantile(0.99, sum(rate(vjepa2_request_duration_seconds_bucket[5m])) by (le))",
+          "expr": "histogram_quantile(0.99, sum(rate(vllm:omni_e2e_request_latency_s_bucket[5m])) by (le))",
           "legendFormat": "p99",
           "refId": "C"
         }
       ],
-      "title": "Request Latency (p50 / p95 / p99)",
+      "title": "Session Latency (p50 / p95 / p99)",
       "type": "timeseries"
     },
     {
@@ -721,8 +696,8 @@
       "id": 7,
       "targets": [
         {
-          "expr": "sum by (endpoint) (rate(vjepa2_requests_total[1m]))",
-          "legendFormat": "{{endpoint}}",
+          "expr": "sum by (finished_reason) (rate(vllm:omni_requests_success_total[1m]))",
+          "legendFormat": "{{finished_reason}}",
           "refId": "A"
         }
       ],
@@ -737,7 +712,7 @@
       "fieldConfig": {
         "defaults": {
           "min": 0,
-          "unit": "reqps"
+          "unit": "short"
         }
       },
       "gridPos": {
@@ -749,12 +724,12 @@
       "id": 8,
       "targets": [
         {
-          "expr": "sum by (status) (rate(vjepa2_requests_total{status=~\"4..|5..\"}[1m])) or vector(0)",
-          "legendFormat": "{{status}}",
+          "expr": "sum(rate(vllm:omni_requests_success_total{finished_reason=\"abort\"}[1m])) or vector(0)",
+          "legendFormat": "aborts/sec",
           "refId": "A"
         }
       ],
-      "title": "HTTP Errors",
+      "title": "Request Errors (Aborts)",
       "type": "timeseries"
     },
     {
@@ -777,12 +752,17 @@
       "id": 9,
       "targets": [
         {
-          "expr": "vjepa2_active_connections or vector(0)",
-          "legendFormat": "connections",
+          "expr": "vllm:omni_num_requests_running or vector(0)",
+          "legendFormat": "running",
           "refId": "A"
+        },
+        {
+          "expr": "vllm:omni_num_requests_waiting or vector(0)",
+          "legendFormat": "waiting",
+          "refId": "B"
         }
       ],
-      "title": "Active WebSocket Connections",
+      "title": "Active Requests",
       "type": "timeseries"
     },
     {
@@ -821,7 +801,7 @@
       },
       "targets": [
         {
-          "expr": "vjepa2_clips_processed_total",
+          "expr": "sum(traces_span_metrics_calls_total{span_name=\"clip_inference\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -852,7 +832,7 @@
       },
       "targets": [
         {
-          "expr": "vjepa2_frames_processed_total",
+          "expr": "sum(traces_span_metrics_calls_total{span_name=\"input_decode\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -900,7 +880,7 @@
       },
       "targets": [
         {
-          "expr": "rate(vjepa2_clip_processing_seconds_sum[5m]) / rate(vjepa2_clip_processing_seconds_count[5m])",
+          "expr": "rate(traces_span_metrics_duration_milliseconds_sum{span_name=\"clip_inference\"}[5m]) / rate(traces_span_metrics_duration_milliseconds_count{span_name=\"clip_inference\"}[5m]) / 1000",
           "refId": "A"
         }
       ],
@@ -931,7 +911,7 @@
       },
       "targets": [
         {
-          "expr": "sum(vjepa2_requests_total)",
+          "expr": "sum(vllm:omni_requests_success_total) or vector(0)",
           "refId": "A"
         }
       ],
@@ -948,5 +928,5 @@
   "timezone": "browser",
   "title": "V-JEPA2 Inference",
   "uid": "vjepa2-inference",
-  "version": 4
+  "version": 5
 }

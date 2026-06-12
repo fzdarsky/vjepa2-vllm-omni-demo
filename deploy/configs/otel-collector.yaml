@@ -6,6 +6,14 @@ receivers:
       grpc:
         endpoint: 0.0.0.0:4317
 
+  prometheus/dcgm:
+    config:
+      scrape_configs:
+        - job_name: dcgm-exporter
+          scrape_interval: 5s
+          static_configs:
+            - targets: ["dcgm-exporter:9400"]
+
   hostmetrics:
     collection_interval: 10s
     scrapers:
@@ -13,10 +21,10 @@ receivers:
       memory: {}
 
 connectors:
-  spanmetrics:
+  span_metrics:
     histogram:
       explicit:
-        buckets: [10, 50, 100, 500, 1000, 2000, 5000, 10000]
+        buckets: [10000000, 50000000, 100000000, 500000000, 1000000000, 2000000000, 5000000000, 10000000000]
     metrics_flush_interval: 5s
 
 processors:
@@ -37,10 +45,10 @@ exporters:
 service:
   pipelines:
     metrics:
-      receivers: [otlp, hostmetrics, spanmetrics]
+      receivers: [otlp, prometheus/dcgm, hostmetrics, span_metrics]
       processors: [batch]
       exporters: [prometheus]
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp/jaeger, spanmetrics]
+      exporters: [otlp/jaeger, span_metrics]

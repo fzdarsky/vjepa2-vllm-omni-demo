@@ -37,6 +37,7 @@ Environment variables:
     AWS_REGION     AWS region for EC2 lookup (default: eu-central-1)
     KEY_NAME       SSH key pair name (default: aws-dev)
     INSTANCE_TAG   Name tag to find EC2 instance (default: vllm-omni-jepa)
+    PODMAN_SUDO    Set to "sudo" when GPU requires root (e.g. DGX Spark)
 
 Examples:
     # Deploy to EC2 instance with default model (ViT-L)
@@ -47,6 +48,9 @@ Examples:
 
     # Run locally on a GPU host
     ./demo.sh setup --local
+
+    # Run locally with sudo (e.g. DGX Spark)
+    PODMAN_SUDO=sudo ./demo.sh setup --local
 
     # Redeploy with new images
     ./demo.sh redeploy
@@ -93,8 +97,21 @@ ssh_cmd() {
 
 # --- Local helpers ---
 
+# Use sudo for podman when GPU requires it (e.g. DGX Spark)
+PODMAN_SUDO="${PODMAN_SUDO:-}"
+
+pcmd() {
+    if [[ "$PODMAN_SUDO" == "sudo" ]]; then
+        sudo MODEL="$MODEL" "$@"
+    else
+        "$@"
+    fi
+}
+
 detect_local_accel() {
     if command -v nvidia-smi &>/dev/null && nvidia-smi &>/dev/null; then
+        echo "cuda"
+    elif [[ -n "$PODMAN_SUDO" ]] && $PODMAN_SUDO nvidia-smi &>/dev/null; then
         echo "cuda"
     else
         echo "vllm-omni requires a CUDA GPU" >&2
@@ -123,6 +140,7 @@ generate_cert() {
         -days 365 -nodes \
         -subj "/CN=$cn/O=vLLM-Omni-JEPA/C=US" \
         -addext "subjectAltName=$san" 2>/dev/null
+    chmod 644 "$cert_dir/server.key"
     echo "Certificate generated for $cn"
 }
 
@@ -161,6 +179,7 @@ cmd_setup_remote() {
                 -days 365 -nodes \
                 -subj '/CN=${ip}/O=vLLM-Omni-JEPA/C=US' \
                 -addext 'subjectAltName=IP:${ip}' 2>/dev/null
+            chmod 644 certs/server.key
             echo 'Certificate generated'
         else
             echo 'Certificate already exists'
@@ -218,27 +237,47 @@ cmd_setup_local() {
 
     echo "Setting up demo locally ($accel)..."
 
-    # Generate certificate
-    generate_cert "$SCRIPT_DIR/certs" "localhost"
+    # Generate certificate — use host IP when available for remote browser access
+    local cert_cn="localhost"
+    local local_ip
+    local_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+    [[ -n "$local_ip" ]] && cert_cn="$local_ip"
+    generate_cert "$SCRIPT_DIR/certs" "$cert_cn"
 
     # Pull images
     echo "Pulling images..."
-    podman pull "${REGISTRY}/vllm-omni-jepa-${accel}:latest"
-    podman pull "${REGISTRY}/vllm-omni-jepa-ui:latest"
+    pcmd podman pull "${REGISTRY}/vllm-omni-jepa-${accel}:latest"
+    pcmd podman pull "${REGISTRY}/vllm-omni-jepa-ui:latest"
+
+    # Pull observability images
+    for img in docker.io/otel/opentelemetry-collector-contrib:latest \
+               docker.io/jaegertracing/jaeger:latest \
+               docker.io/prom/prometheus:latest \
+               docker.io/grafana/grafana:latest \
+               quay.io/fzdarsky/moq-relay:latest; do
+        pcmd podman pull "$img"
+    done
 
     # Start services
     cd "$SCRIPT_DIR"
-    podman-compose -f "$COMPOSE_FILE" --profile "$accel" --profile observability up -d
+    pcmd podman-compose -f "$COMPOSE_FILE" --profile "$accel" --profile observability up -d
 
     echo ""
-    echo "Demo running locally. API: https://localhost:8443"
+    echo "=== Demo Deployed ==="
+    local host="${local_ip:-localhost}"
+    echo "Web UI:    https://$host"
+    echo "API:       https://$host:8443"
+    echo "Jaeger:    http://$host:16686"
+    echo "Grafana:   http://$host:3000"
+    echo ""
+    echo "Note: Self-signed certificate — browser will show security warning."
 }
 
 cmd_run() {
     local accel="$1"
     if [[ "$LOCAL" == "true" ]]; then
         cd "$SCRIPT_DIR"
-        podman-compose -f "$COMPOSE_FILE" --profile "$accel" --profile observability up -d
+        pcmd podman-compose -f "$COMPOSE_FILE" --profile "$accel" --profile observability up -d
     else
         local ip
         ip=$(get_ec2_ip)
@@ -250,7 +289,7 @@ cmd_run() {
 cmd_stop() {
     if [[ "$LOCAL" == "true" ]]; then
         cd "$SCRIPT_DIR"
-        podman-compose -f "$COMPOSE_FILE" down
+        pcmd podman-compose -f "$COMPOSE_FILE" down
     else
         local ip
         ip=$(get_ec2_ip)
@@ -260,7 +299,7 @@ cmd_stop() {
 
 cmd_status() {
     if [[ "$LOCAL" == "true" ]]; then
-        podman ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+        pcmd podman ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
     else
         local ip
         ip=$(get_ec2_ip)
@@ -280,7 +319,7 @@ cmd_logs() {
     local service="${2:-}"
     if [[ "$LOCAL" == "true" ]]; then
         cd "$SCRIPT_DIR"
-        podman-compose -f "$COMPOSE_FILE" logs -f "$service"
+        pcmd podman-compose -f "$COMPOSE_FILE" logs -f "$service"
     else
         local ip
         ip=$(get_ec2_ip)
@@ -293,9 +332,9 @@ cmd_redeploy() {
         local accel
         accel=$(detect_local_accel)
         cd "$SCRIPT_DIR"
-        podman-compose -f "$COMPOSE_FILE" down
-        podman pull "${REGISTRY}/vllm-omni-jepa-${accel}:latest"
-        podman-compose -f "$COMPOSE_FILE" --profile "$accel" --profile observability up -d
+        pcmd podman-compose -f "$COMPOSE_FILE" down
+        pcmd podman pull "${REGISTRY}/vllm-omni-jepa-${accel}:latest"
+        pcmd podman-compose -f "$COMPOSE_FILE" --profile "$accel" --profile observability up -d
     else
         local ip accel
         ip=$(get_ec2_ip)
